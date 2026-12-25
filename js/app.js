@@ -141,6 +141,7 @@ function renderRoundsHistory() {
           <strong>جولة ${r.round}</strong>
           <span class="score-chip">${r.beforeScore !== undefined ? `${r.beforeScore} ← ` : ''}${r.score}/100</span>
         </div>
+        ${r.reasoning ? `<div class="round-reasoning"><strong>تفكير النحّات</strong><p>${escapeHtml(r.reasoning)}</p></div>` : ''}
         <p>${escapeHtml(r.critique || '')}</p>
         ${changedParts ? `<small class="helper-text">الأجزاء المعدّلة/المضافة: ${escapeHtml(changedParts)}</small>` : ''}
         <button class="btn btn-sm btn-ghost" data-restore-round="${idx}">استعادة هذه الجولة</button>
@@ -214,6 +215,12 @@ function renderAnalysisCard() {
   const warnsHtml = (a.warnings || []).length
     ? `<ul class="warn-list">${a.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`
     : '<div class="empty-inline ok">الصورة واضحة ومناسبة جداً للنحت!</div>';
+  const visibleDetailsHtml = (a.visibleDetails || []).length
+    ? `<ul>${a.visibleDetails.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+    : '<div class="empty-inline">لم تُسجّل تفاصيل مرصودة.</div>';
+  const inferredMissingPartsHtml = (a.inferredMissingParts || []).length
+    ? `<ul>${a.inferredMissingParts.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+    : '<div class="empty-inline">لم تُسجّل أجزاء مخفية أو غير واضحة.</div>';
 
   box.innerHTML = `
     <div class="analysis-head">
@@ -222,6 +229,14 @@ function renderAnalysisCard() {
     </div>
     <p class="analysis-summary">${escapeHtml(a.planSummary)}</p>
     <div class="palette-row">${paletteHtml}</div>
+    <div class="analysis-details">
+      <h3>التفاصيل المرصودة في الصورة</h3>
+      ${visibleDetailsHtml}
+    </div>
+    <div class="analysis-details">
+      <h3>أجزاء مخفية سيُكملها AI تلقائياً</h3>
+      ${inferredMissingPartsHtml}
+    </div>
     ${warnsHtml}
     <details class="prompt-details">
       <summary>وصف جاهز لمحركات Image-to-3D (إنجليزي)</summary>
@@ -357,7 +372,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
       const preAudit = isRefinement ? auditScene(state.viewer.getAuditRoot()) : null;
       const beforeScore = preAudit?.score ?? state.currentAudit?.score ?? 0;
       if (isRefinement) {
-        setProgress(pctBase + 4, `Gemini يراجع الجولة ${roundNum}: الجودة ${beforeScore}/100، ويفحص الأجزاء الناقصة والتناظر والتداخل والألوان والنسب...`);
+        setProgress(pctBase + 4, `Gemini يطابق لقطات الزوايا الأربع مع الصورة المرجعية ويُكمل الأجزاء الناقصة؛ الجودة ${beforeScore}/100، مع فحص التناظر والتداخل والألوان والنسب...`);
       } else {
         setProgress(pctBase + 4, `Gemini يخطط لبناء الجولة ${roundNum} بتفاصيل مطابقة للمرجع...`);
       }
@@ -407,6 +422,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
       state.rounds.push({
         round: roundNum,
         critique: aiRes.critique,
+        reasoning: aiRes.reasoning,
         operations: aiRes.operations,
         score: state.currentAudit?.score ?? 0,
         beforeScore,
@@ -420,7 +436,17 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
       if (execRes.errors.length > 0) console.warn('Sculpt op notes:', execRes.errors);
       setProgress(pctBase + Math.max(20, 78 / maxRounds), `انتهت الجولة ${roundNum}: الجودة ${beforeScore} ← ${state.currentAudit.score}/100. ${changedParts.length} جزءاً عُدّل أو أضيف.`);
       const hasCriticalIssues = state.currentAudit.issues.some((issue) => issue.severity === 'critical');
-      aiRes.done = Boolean(aiRes.done && state.currentAudit.score >= 92 && !hasCriticalIssues);
+      const hasCompletionIssues = state.currentAudit.issues.some((issue) =>
+        ['PART_OVERLAP', 'FLOATING_PARTS', 'SCENE_FLOATING', 'SCENE_SUNKEN'].includes(issue.code)
+      );
+      aiRes.done = Boolean(
+        aiRes.done
+        && aiRes.reasoning?.trim()
+        && postCaptures.length === 4
+        && state.currentAudit.score >= 92
+        && !hasCriticalIssues
+        && !hasCompletionIssues
+      );
       if (aiRes.done && isRefinement) {
         toast(`أوقف Gemini التحسين بعد اجتياز الفحص (الجودة ${state.currentAudit.score}/100، بلا مشاكل حرجة).`, 'ok');
         break;
@@ -489,6 +515,7 @@ function saveLastBlueprintQuietly() {
       rounds: state.rounds.map((r) => ({
         round: r.round,
         critique: r.critique,
+        reasoning: r.reasoning,
         operations: r.operations,
         score: r.score,
         beforeScore: r.beforeScore,
@@ -514,6 +541,7 @@ function exportBlueprintJson() {
     rounds: state.rounds.map((r) => ({
       round: r.round,
       critique: r.critique,
+      reasoning: r.reasoning,
       operations: r.operations,
       score: r.score,
       beforeScore: r.beforeScore,

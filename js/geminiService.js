@@ -140,7 +140,8 @@ export async function testGeminiConnection(apiKey, model) {
 
 export async function analyzeReferenceImage({ apiKey, model, imageBase64, mimeType, userPrompt = '', signal }) {
   const systemText = `أنت خبير نمذجة ثلاثية الأبعاد وفنان أنمي.
-مهمتك فحص الصورة المرفوعة (إن وُجدت) ووصف المستخدم وإرجاع JSON منظّم فقط باللغة العربية (باستثناء imageTo3DPrompt باللغة الإنجليزية).`;
+مهمتك فحص الصورة المرفوعة (إن وُجدت) ووصف المستخدم وإرجاع JSON منظّم فقط باللغة العربية (باستثناء imageTo3DPrompt باللغة الإنجليزية).
+احصر في visibleDetails جميع العناصر المرئية بوضوح، كبيرة كانت أو صغيرة. واستنتج بذكاء كل جزء مخفي أو غير واضح أو مقطوع في inferredMissingParts، مع وصف طريقة إكماله منطقياً بما يلائم سياق الصورة وطرازها وأبعاد المجسم؛ لا تترك الأطراف أو الأسطح أو الخلفيات مبتورة.`;
 
   const schema = {
     type: 'OBJECT',
@@ -150,6 +151,8 @@ export async function analyzeReferenceImage({ apiKey, model, imageBase64, mimeTy
       imageQuality: { type: 'STRING', enum: ['excellent', 'good', 'warning', 'poor'] },
       poseDetected: { type: 'STRING', enum: ['front_a_pose', 'front_t_pose', 'three_quarter', 'side', 'action', 'object_view', 'unclear'] },
       warnings: { type: 'ARRAY', items: { type: 'STRING' } },
+      visibleDetails: { type: 'ARRAY', items: { type: 'STRING' } },
+      inferredMissingParts: { type: 'ARRAY', items: { type: 'STRING' } },
       palette: {
         type: 'ARRAY',
         items: {
@@ -162,7 +165,7 @@ export async function analyzeReferenceImage({ apiKey, model, imageBase64, mimeTy
       planSummary: { type: 'STRING' },
       imageTo3DPrompt: { type: 'STRING' }
     },
-    required: ['title', 'category', 'imageQuality', 'warnings', 'palette', 'recommendedSkillIds', 'planSummary', 'imageTo3DPrompt']
+    required: ['title', 'category', 'imageQuality', 'warnings', 'visibleDetails', 'inferredMissingParts', 'palette', 'recommendedSkillIds', 'planSummary', 'imageTo3DPrompt']
   };
 
   const parts = [];
@@ -170,6 +173,7 @@ export async function analyzeReferenceImage({ apiKey, model, imageBase64, mimeTy
   parts.push({
     text: `حلّل هذا المرجع لبناء مجسم 3D في موقعنا.
 وصف المستخدم: ${userPrompt || '(بدون وصف إضافي)'}
+أدرج جميع التفاصيل المرئية في visibleDetails، وكل جزء مخفي أو غير واضح أو مقطوع وكيفية إكماله سياقياً في inferredMissingParts.
 معرّفات المهارات المتاحة: anime-character, hair-curves, architecture, weapons-props, refinement-qa.
 أرجع JSON يطابق المخطط بدقة.`
   });
@@ -199,10 +203,11 @@ const SCULPT_FUNCTION_DECLARATION = {
     type: 'OBJECT',
     properties: {
       critique: { type: 'STRING', description: 'شرح مختصر بالعربية للتحسينات أو الأخطاء التي أُصلحت في هذه الجولة.' },
+      reasoning: { type: 'STRING', description: 'تفكير عربي مختصر: ما الذي شوهد واستُنتج للأجزاء المخفية وما الأخطاء التي صُححت.' },
       done: { type: 'BOOLEAN', description: 'true إذا أصبح المجسم متقناً ولا يحتاج جولة إضافية.' },
       operationsJson: { type: 'STRING', description: 'مصفوفة JSON صالحة تحتوي عمليات النحت المدعومة (operations).' }
     },
-    required: ['critique', 'operationsJson']
+    required: ['critique', 'reasoning', 'done', 'operationsJson']
   }
 };
 
@@ -230,8 +235,10 @@ ${skillsText}
 قواعد صارمة:
 - إذا كانت الجولة 1: ابدأ بـ { "op": "clear_scene" } وابنِ مجسماً غنياً جداً بالتفاصيل الدقيقة ومطابقاً للمرجع، لا تكتفِ بأشكال بدائية عامة. استخدم 45–90 عملية على الأقل للأجسام والشخصيات المعقدة، ويمكن زيادة العدد حتى 120، مع إبقاء المجسم مرتبطاً بالأرض Y = 0.
 - طابق كل تفصيل ظاهر في الصورة المرجعية: تسريحة الشعر وخصلاته المتفرقة، لون العينين، الياقة، الأزرار، الحزام، الحذاء، الإكسسوارات، الحواف، النقوش، الألوان والنسب. مثّل التفاصيل الصغيرة بأجزاء منفصلة مسماة وهندسة مناسبة ولا تتجاهلها لصالح شكل عام.
-- إذا كانت جولة مراجعة (2+): انظر بدقة في لقطات الـ 4 زوايا وتقرير الفحص الهندسي، ولا تحذف المشهد بالكامل. راجع قائمة الأجزاء الناقصة التفاصيل، والتناظر المكسور، والأجزاء الطائرة أو الغاطسة والمتداخلة، وفروقات الألوان والنسب عن الصورة المرجعية؛ أصلح كل مشكلة وأضف التفاصيل الناقصة عبر update_part / mirror_part / add_* قبل التفكير في إنهاء الجولة.
-- لا تعيّن done = true إلا بعد التأكد من أن نتيجة Auto-Audit لا تقل عن 92/100 ولا توجد أي مشكلة critical. إذا لم يتحقق الشرطان، أعد done = false ونفّذ إصلاحات إضافية؛ إذا تعذر بلوغهما فلا تدّعِ اكتمال المجسم.
+- الإكمال المنطقي إلزامي: أكمل هندسياً كل عنصر يظهر جزئياً أو ينقطع في الصورة (مثل درج مقطوع، حائط بلا ظهر، سقف غير مكتمل، شعر خلفي مخفي، يد أو حافة مقطوعة) بشكل متكامل ومنطقي يناسب أسلوب الصورة وأبعاد المجسم؛ لا تترك أي جزء ناقصاً أو معلقاً أو بلا خلفية.
+- قائمتا visibleDetails و inferredMissingParts المرسلتان مع الطلب قائمتا مهام إلزاميتان في كل جولة (1+): ابنِ كل عنصر فيهما، ولا تعتبر المهمة منجزة لمجرد وصفها. اذكر في reasoning ما رأيته، وما استنتجته للأجزاء المخفية، وما أصلحته، وتحقق بنداً بنداً من وجود كل عنصر في المجسم.
+- إذا كانت جولة مراجعة (2+): قارن لقطات الزوايا الأربع بالصورة المرجعية بنداً بنداً؛ أنشئ في reasoning قائمة واضحة بالاختلافات (الأجزاء المفقودة، النسب والألوان غير المطابقة، والفراغات بين الأجزاء)، ثم أصلحها كلها وأضف أي تفصيل من visibleDetails أو inferredMissingParts لم يُبنَ بعد. افحص كذلك التقرير الهندسي، ولا تحذف المشهد بالكامل.
+- لا تعيّن done = true قبل التأكد من بناء جميع عناصر visibleDetails و inferredMissingParts، وسلامة لقطات الأمام و3/4 والجانب والخلف، ونتيجة Auto-Audit لا تقل عن 92/100 وعدم وجود مشكلة critical أو تداخل أو أجزاء طائرة أو غاطسة. إذا لم يتحقق أي شرط، أعد done = false ونفّذ إصلاحات إضافية؛ لا تدّعِ الاكتمال.
 - لشخصيات الأنمي: استخدم add_anime_face_decal للوجه، وadd_curve_tube المدبّبة (flatRatio 0.4) لخصل الشعر، وmirror_part للأطراف المتناظرة.
 - للبيوت: استخدم gable_roof و arch والنوافذ المضيئة emissive و add_metaball_sculpt للشجيرات.
 - أجب بالعربية فقط في حقل critique.`;
@@ -252,6 +259,10 @@ ${skillsText}
   ];
   if (analysis) {
     promptLines.push(`خطة التحليل: ${analysis.planSummary}`);
+    const visibleDetails = Array.isArray(analysis.visibleDetails) ? analysis.visibleDetails : [];
+    const inferredMissingParts = Array.isArray(analysis.inferredMissingParts) ? analysis.inferredMissingParts : [];
+    promptLines.push(`\n--- قائمة المهام الإلزامية: التفاصيل المرصودة (visibleDetails) ---\n${visibleDetails.map((item, index) => `${index + 1}. ${item}`).join('\n') || 'لا توجد تفاصيل محددة؛ افحص المرجع بنفسك وأكمل كل ما يظهر فيه.'}`);
+    promptLines.push(`\n--- قائمة المهام الإلزامية: الأجزاء المستنتجة وإكمالها (inferredMissingParts) ---\n${inferredMissingParts.map((item, index) => `${index + 1}. ${item}`).join('\n') || 'لا توجد أجزاء محددة؛ استنتج وأكمل أي جزء مخفي أو مقطوع من سياق المرجع.'}`);
     if (Array.isArray(analysis.palette) && analysis.palette.length > 0) {
       promptLines.push(`لوحة الألوان: ${analysis.palette.map((c) => `${c.name}:${c.hex}`).join(', ')}`);
     }
@@ -289,6 +300,7 @@ ${skillsText}
         : args.operationsJson;
       return {
         critique: args.critique || 'تم تطبيق التعديلات عبر Function Calling.',
+        reasoning: args.reasoning || '',
         done: Boolean(args.done),
         operations: Array.isArray(ops) ? ops : (ops?.operations || [])
       };
@@ -297,6 +309,7 @@ ${skillsText}
     const parsed = extractJsonSafely(txt);
     return {
       critique: parsed.critique || 'تم تطبيق الجولة.',
+      reasoning: parsed.reasoning || '',
       done: Boolean(parsed.done),
       operations: Array.isArray(parsed.operations) ? parsed.operations : []
     };
@@ -305,6 +318,7 @@ ${skillsText}
   promptLines.push(`\nأرجع JSON فقط بهذا الشكل بالضبط:
 {
   "critique": "شرح عربي مختصر للتحسينات",
+  "reasoning": "ما شوهد وما استُنتج وكيف تم التحقق والإصلاح",
   "done": false,
   "operations": [ ... ]
 }`);
@@ -326,6 +340,7 @@ ${skillsText}
   const parsed = extractJsonSafely(text);
   return {
     critique: parsed.critique || (isRefinement ? 'تم تحسين المجسم.' : 'تم بناء المجسم الأولي.'),
+    reasoning: parsed.reasoning || '',
     done: Boolean(parsed.done),
     operations: Array.isArray(parsed.operations) ? parsed.operations : []
   };

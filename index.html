@@ -72,7 +72,7 @@
         </div>
         <button class="btn btn-danger w-full mt-sm" id="btnStop" hidden>إيقاف الجلسة الحالية</button>
       </section>
-      <section class="card" id="analysisResult" hidden></section>
+      <section class="card" id="analysisResult" aria-live="polite" hidden></section>
       <section class="card">
         <h2>نماذج تجربة فورية (بدون مفتاح)</h2>
         <div class="preset-list">
@@ -137,7 +137,7 @@
       <div class="tab-pane" data-tab-pane="rounds">
         <div class="card compact">
           <h3>سجل جولات النحت (استعادة آمنة)</h3>
-          <p class="helper-text">اضغط «استعادة» على أي جولة للرجوع لها إذا لم تعجبك الجولة الأحدث.</p>
+          <p class="helper-text">يظهر تفكير النحّات فوق ملاحظات كل جولة. اضغط «استعادة» للرجوع إلى جولة سابقة.</p>
           <div id="roundsList" class="rounds-list"></div>
         </div>
       </div>
