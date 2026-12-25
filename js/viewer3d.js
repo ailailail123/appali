@@ -181,7 +181,7 @@ export class SculptViewer3D {
     this.controls.update();
   }
 
-  captureMultiAngles(size = 1024) {
+  captureMultiAngles(size = 768) {
     const box = this.getActiveBounds();
     const center = new THREE.Vector3(0, 1, 0);
     const dimensions = new THREE.Vector3(2, 2, 2);
@@ -290,7 +290,7 @@ export class SculptViewer3D {
           }
         }
         ctx.putImageData(image, 0, 0);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
         captures.push({ id: view.id, label: view.label, dataUrl, base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
       }
     } finally {

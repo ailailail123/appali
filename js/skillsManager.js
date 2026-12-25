@@ -8,7 +8,9 @@ const BUILTIN_FILES = [
   'hair-curves.md',
   'architecture.md',
   'weapons-props.md',
-  'refinement-qa.md'
+  'refinement-qa.md',
+  'efficient-sculpting.md',
+  'multi-view-qa.md'
 ];
 
 const FALLBACK_MARKDOWN = {
@@ -16,7 +18,9 @@ const FALLBACK_MARKDOWN = {
   'hair-curves': '---\nid: hair-curves\nname: خصل الشعر المنحنية للأنمي\ncategory: character\nkeywords: [hair, bangs, شعر, خصل, غرة]\n---\n# شعر الأنمي\nاستخدم طبقات خصل منفصلة باستخدام add_curve_tube مع radiusEnd صغير وflatRatio بين 0.35 و0.55. اترك العينين ظاهرتين وثبت جذور الخصل داخل hair_cap.',
   architecture: '---\nid: architecture\nname: العمارة والبيوت والغرف\ncategory: house\nkeywords: [house, building, roof, بيت, منزل, بناء]\n---\n# نحت المباني\nابدأ بأساس يلامس الأرض، ثم الجدران والسقف المتدلّي باستخدام gable_roof. أضف إطارات للأبواب والنوافذ وتفاصيل محيطة، وسمّ الأجزاء بأسماء واضحة.',
   'weapons-props': '---\nid: weapons-props\nname: الأسلحة والأغراض والإكسسوارات\ncategory: prop\nkeywords: [sword, weapon, سيف, سلاح, غرض]\n---\n# نحت الأسلحة والأغراض\nاستخدم add_extrude للنصال والأشكال المسطحة، وadd_lathe للأجسام الدوّارة، وadd_curve_tube للمقابض والأشرطة. اجعل الغرض متوازناً وملامساً للأرض أو مثبتاً على حامل.',
-  'refinement-qa': '---\nid: refinement-qa\nname: عين النحّات والمراجعة البصرية\ncategory: qa\nkeywords: [qa, audit, refine, مراجعة, تصحيح, فحص]\n---\n# المراجعة والتحسين\nراجع اللقطات الأربع وتقرير الفحص. أصلح الأجزاء الطائرة والتناظر والنسب أولاً، ولا تستخدم clear_scene في جولة التحسين إلا عند الضرورة.'
+  'refinement-qa': '---\nid: refinement-qa\nname: عين النحّات والمراجعة البصرية\ncategory: qa\nkeywords: [qa, audit, refine, مراجعة, تصحيح, فحص]\n---\n# المراجعة والتحسين\nراجع اللقطات الأربع وتقرير الفحص. أصلح الأجزاء الطائرة والتناظر والنسب أولاً، ولا تستخدم clear_scene في جولة التحسين إلا عند الضرورة.',
+  'efficient-sculpting': '---\nid: efficient-sculpting\nname: بناء مجسمات فعّال ومطابق\ncategory: general\nkeywords: [sculpt, model, build, نحت, مجسم, بناء]\n---\n# بناء فعّال من المرجع\nابدأ بالكتل الكبيرة والصورة الظلية والنسب، ثم أضف التفاصيل المميزة فقط. اجمع الأجزاء المتوافقة، واستعمل mirror_part للتناظر، وتجنب التكرار والخصل أو الزخارف التي لا يثبتها المرجع. استهدف 30–55 عملية ذات معنى للمجسم المعقد، وارفع العدد فقط عند الحاجة. استخدم metaball بدقة متوسطة، ولا تهدم المشهد في جولات التحسين.',
+  'multi-view-qa': '---\nid: multi-view-qa\nname: فحص المجسم من أربع زوايا\ncategory: qa\nkeywords: [multi-view, front, side, back, زاوية, أمام, جانب, خلف, مراجعة]\n---\n# فحص متوازن للزوايا\nافحص أمام و3/4 وجانب وخلف باستخدام المجسم نفسه والمقياس نفسه. قارن الشكل الظلي والحجم والنسب والعمق والملامح المرئية، ثم سجل الفروقات حسب شدتها وأصلح كل فرق واضح. ابدأ بالفحص المحايد قبل تحسين الإضاءة والخامة، وأعد اللقطات بعد كل تعديل كبير. لا تدّعِ التطابق إذا غابت زاوية أو تعارض المرجع.'
 };
 
 function parseFrontmatter(raw, fallbackId = 'custom') {
@@ -59,8 +63,7 @@ export class SkillsManager {
   }
 
   async _loadBuiltins() {
-    const list = [];
-    for (const file of BUILTIN_FILES) {
+    this.builtinSkills = await Promise.all(BUILTIN_FILES.map(async (file) => {
       const id = file.replace(/\.md$/i, '');
       let raw = '';
       try {
@@ -70,9 +73,8 @@ export class SkillsManager {
         // Use embedded markdown when offline or served without a local file host.
       }
       if (!raw) raw = FALLBACK_MARKDOWN[id] || '';
-      if (raw) list.push({ ...parseFrontmatter(raw, id), source: 'builtin' });
-    }
-    this.builtinSkills = list;
+      return raw ? { ...parseFrontmatter(raw, id), source: 'builtin' } : null;
+    })).then((skills) => skills.filter(Boolean));
   }
 
   _loadCustom() {
@@ -172,8 +174,9 @@ export class SkillsManager {
     const prompt = String(promptText || '').toLowerCase();
     for (const skill of active) {
       if (recommendedIds.includes(skill.id) || skill.category === category) selected.set(skill.id, skill);
+      if (skill.id === 'efficient-sculpting') selected.set(skill.id, skill);
       if (category === 'character' && skill.id === 'hair-curves') selected.set(skill.id, skill);
-      if (includeQA && (skill.id === 'refinement-qa' || skill.category === 'qa')) selected.set(skill.id, skill);
+      if (includeQA && (skill.id === 'refinement-qa' || skill.id === 'multi-view-qa' || skill.category === 'qa')) selected.set(skill.id, skill);
       if (skill.source === 'custom' && skill.category === 'general') selected.set(skill.id, skill);
       if (skill.keywords.some((keyword) => keyword && prompt.includes(keyword))) selected.set(skill.id, skill);
     }

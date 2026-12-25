@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sculpt-studio-shell-v5';
+const CACHE_NAME = 'sculpt-studio-shell-v6';
 const APP_SHELL = [
   './',
   './index.html',
@@ -19,7 +19,9 @@ const APP_SHELL = [
   './skills/hair-curves.md',
   './skills/architecture.md',
   './skills/weapons-props.md',
-  './skills/refinement-qa.md'
+  './skills/refinement-qa.md',
+  './skills/efficient-sculpting.md',
+  './skills/multi-view-qa.md'
 ];
 
 self.addEventListener('install', (event) => {
