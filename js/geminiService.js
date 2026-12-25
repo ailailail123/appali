@@ -205,12 +205,19 @@ async function callGenerateContent({ apiKey, model, payload, signal }) {
     body: JSON.stringify(payload),
     signal
   });
-  if (!res.ok) throw new Error(parseApiError(res.status, await res.text()));
+  if (!res.ok) {
+    const error = new Error(parseApiError(res.status, await res.text()));
+    error.status = res.status;
+    throw error;
+  }
   const data = await res.json();
   const candidate = data?.candidates?.[0];
   if (!candidate) {
     const blockReason = data?.promptFeedback?.blockReason;
     throw new Error(blockReason ? `تم حظر الطلب (${blockReason}).` : 'لم يُعد Gemini أي نتيجة.');
+  }
+  if (candidate.finishReason === 'MAX_TOKENS') {
+    throw new Error('وصل رد Gemini إلى حد الطول قبل اكتماله. خفّض تفاصيل الطلب أو استخدم موديل أسرع.');
   }
   return candidate;
 }
@@ -408,7 +415,7 @@ ${skillsText}
         contents: [{ role: 'user', parts: userParts }],
         tools: [{ functionDeclarations: [functionDeclaration] }],
         toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['apply_sculpt_round'] } },
-        generationConfig: { temperature: isRefinement ? 0.35 : 0.45 }
+        generationConfig: { temperature: isRefinement ? 0.35 : 0.45, maxOutputTokens: 12288 }
       }
     });
     const fnPart = (candidate.content?.parts || []).find((p) => p.functionCall);
@@ -456,17 +463,15 @@ ${fourViewOutput}
   "operations": [ ... ]
 }`);
   userParts.push({ text: promptLines.join('\n') });
-  const candidate = await callGenerateContent({
-    apiKey,
-    model,
-    signal,
-    payload: {
-      systemInstruction: { parts: [{ text: systemText }] },
-      contents: [{ role: 'user', parts: userParts }],
-      generationConfig: {
-        temperature: isRefinement ? 0.35 : 0.45,
-        responseMimeType: 'application/json',
-        responseSchema: {
+  const temperature = isRefinement ? 0.35 : 0.45;
+  const jsonPayload = {
+    systemInstruction: { parts: [{ text: systemText }] },
+    contents: [{ role: 'user', parts: userParts }],
+    generationConfig: {
+      temperature,
+      maxOutputTokens: 12288,
+      responseMimeType: 'application/json',
+      responseSchema: {
           type: 'OBJECT',
           properties: {
             critique: { type: 'STRING' },
@@ -486,10 +491,57 @@ ${fourViewOutput}
           ]
         }
       }
-    }
-  });
-  const text = (candidate.content?.parts || []).map((p) => p.text || '').join('');
-  const parsed = extractJsonSafely(text);
+  };
+  let candidate;
+  let schemaFallbackUsed = false;
+  try {
+    candidate = await callGenerateContent({ apiKey, model, signal, payload: jsonPayload });
+  } catch (error) {
+    if (error.status !== 400 || /مفتاح Gemini API غير صحيح|API key|API_KEY_INVALID/i.test(error.message)) throw error;
+    console.warn('Gemini rejected the structured sculpt request; retrying once without its response schema.', error);
+    schemaFallbackUsed = true;
+    const { responseSchema: _ignored, ...fallbackConfig } = jsonPayload.generationConfig;
+    candidate = await callGenerateContent({
+      apiKey,
+      model,
+      signal,
+      payload: { ...jsonPayload, generationConfig: fallbackConfig }
+    });
+  }
+
+  const parseCandidate = (response) => {
+    const text = (response.content?.parts || []).map((part) => part.text || '').join('');
+    return extractJsonSafely(text);
+  };
+  let parsed = parseCandidate(candidate);
+  const hasUsableOperations = (value) => Array.isArray(value?.operations)
+    && value.operations.some((operation) => operation && typeof operation.op === 'string' && operation.op.trim());
+  const canFinishWithoutOperations = (value) => {
+    const score = Number(value?.fourViewCheck?.matchScore);
+    const noBlockingIssues = !(auditReport?.issues || []).some((issue) =>
+      issue.severity === 'critical'
+      || ['PART_OVERLAP', 'FLOATING_PARTS', 'SCENE_FLOATING', 'SCENE_SUNKEN'].includes(issue.code)
+    );
+    return isRefinement
+      && value?.done
+      && Number.isFinite(score)
+      && score >= 90
+      && score <= 100
+      && auditReport?.score >= 92
+      && noBlockingIssues;
+  };
+  if (!schemaFallbackUsed && !hasUsableOperations(parsed) && !canFinishWithoutOperations(parsed)) {
+    console.warn('Gemini returned no usable sculpt operations; retrying once without the response schema.');
+    const { responseSchema: _ignored, ...fallbackConfig } = jsonPayload.generationConfig;
+    candidate = await callGenerateContent({
+      apiKey,
+      model,
+      signal,
+      payload: { ...jsonPayload, generationConfig: fallbackConfig }
+    });
+    parsed = parseCandidate(candidate);
+  }
+
   return {
     critique: parsed.critique || (isRefinement ? 'تم تحسين المجسم.' : 'تم بناء المجسم الأولي.'),
     reasoning: parsed.reasoning || '',
