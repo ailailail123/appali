@@ -134,6 +134,68 @@ export async function resizeImageToBase64(file, maxDim = 1536, quality = 0.92) {
   });
 }
 
+function resizeBase64Image(image, maxDim, quality) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('تعذر تجهيز الصورة المرجعية لجولة المراجعة.'));
+    img.onload = () => {
+      const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const width = Math.max(1, Math.round(img.width * ratio));
+      const height = Math.max(1, Math.round(img.height * ratio));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
+    };
+    img.src = `data:${image.mimeType || 'image/jpeg'};base64,${image.base64}`;
+  });
+}
+
+function createContactSheet(angleCaptures) {
+  const labels = {
+    front: 'أمام',
+    three_quarter: '3/4',
+    side: 'جانب',
+    back: 'خلف'
+  };
+  const views = ['front', 'three_quarter', 'side', 'back'].map((id) =>
+    angleCaptures.find((capture) => capture.id === id)
+  );
+  if (views.some((view) => !view?.base64)) {
+    throw new Error('تعذر إنشاء شبكة الزوايا الأربع: إحدى اللقطات غير متوفرة.');
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1024;
+  const ctx = canvas.getContext('2d');
+  return Promise.all(views.map((view, index) => new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onerror = () => reject(new Error('تعذر قراءة إحدى لقطات الزوايا الأربع.'));
+    image.onload = () => {
+      const x = index % 2 * 512;
+      const y = Math.floor(index / 2) * 512;
+      ctx.drawImage(image, x, y, 512, 512);
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textBaseline = 'top';
+      const label = labels[view.id];
+      const labelWidth = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(15, 20, 32, 0.82)';
+      ctx.fillRect(x + 12, y + 12, labelWidth + 20, 38);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(label, x + 22, y + 18);
+      resolve();
+    };
+    image.src = `data:${view.mimeType || 'image/jpeg'};base64,${view.base64}`;
+  }))).then(() => {
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    return { base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' };
+  });
+}
+
 function parseApiError(status, bodyText) {
   let message = `خطأ من Gemini API (رمز ${status}).`;
   try {
@@ -299,19 +361,19 @@ const SCULPT_FUNCTION_DECLARATION = {
   parameters: {
     type: 'OBJECT',
     properties: {
-      critique: { type: 'STRING', description: 'شرح مختصر بالعربية للتحسينات أو الأخطاء التي أُصلحت في هذه الجولة.' },
-      reasoning: { type: 'STRING', description: 'تفكير عربي مختصر: ما الذي شوهد واستُنتج للأجزاء المخفية وما الأخطاء التي صُححت.' },
+      critique: { type: 'STRING', description: 'سطر عربي واحد موجز بأهم تعديل.' },
+      reasoning: { type: 'STRING', description: 'سطر واحد موجز عن الفحص والاستنتاج.' },
       done: { type: 'BOOLEAN', description: 'true إذا أصبح المجسم متقناً ولا يحتاج جولة إضافية.' },
       operationsJson: { type: 'STRING', description: 'مصفوفة JSON صالحة تحتوي عمليات النحت المدعومة (operations).' },
       fourViewCheck: {
         type: 'OBJECT',
         description: 'تقرير مطابقة الزوايا الأربع مع الصورة المرجعية الأصلية، مطلوب في جولات المراجعة.',
         properties: {
-          frontMatch: { type: 'STRING', description: 'مقارنة أمام مع المرجع: نسبة التطابق والتفاصيل المفقودة أو المختلفة في الوجه والشعر والملابس والبناء.' },
-          threeQuarterMatch: { type: 'STRING', description: 'مقارنة 3/4 مع المرجع وعمق المجسم.' },
-          sideMatch: { type: 'STRING', description: 'مقارنة جانب مع المرجع وسماكة وتدرج الأجزاء.' },
-          backMatch: { type: 'STRING', description: 'التحقق من اكتمال الخلف هندسياً ومنطقياً ومطابقته للأسلوب دون فراغات أو قطع.' },
-          missingDetailsFixed: { type: 'ARRAY', items: { type: 'STRING' }, description: 'التفاصيل المفقودة أو الرديئة التي أصلحتها هذه الجولة.' },
+          frontMatch: { type: 'STRING', description: 'سطر موجز: التطابق وأهم فرق.' },
+          threeQuarterMatch: { type: 'STRING', description: 'سطر موجز: التطابق وأهم فرق.' },
+          sideMatch: { type: 'STRING', description: 'سطر موجز: التطابق وأهم فرق.' },
+          backMatch: { type: 'STRING', description: 'سطر موجز: التطابق وأهم فرق.' },
+          missingDetailsFixed: { type: 'ARRAY', items: { type: 'STRING' }, description: 'قائمة موجزة بالتفاصيل المصححة.' },
           matchScore: { type: 'NUMBER', minimum: 0, maximum: 100, description: 'دقة مطابقة المجسم للصورة المرجعية من 0 إلى 100.' }
         },
         required: ['frontMatch', 'threeQuarterMatch', 'sideMatch', 'backMatch', 'missingDetailsFixed', 'matchScore']
@@ -347,29 +409,26 @@ ${skillsText}
 - طابق كل تفصيل ظاهر في الصورة المرجعية: تسريحة الشعر وخصلاته المتفرقة، لون العينين، الياقة، الأزرار، الحزام، الحذاء، الإكسسوارات، الحواف، النقوش، الألوان والنسب. مثّل التفاصيل الصغيرة بأجزاء منفصلة مسماة وهندسة مناسبة ولا تتجاهلها لصالح شكل عام.
 - الصورة الأصلية أولاً: الصورة المرجعية الأصلية هي المرجع الأعلى المطلق (Ground Truth). إذا تعارضت أو بهتت لقطات الزوايا الأربع، فلا تتنازل عن أي تفصيل موجود في الصورة الأصلية؛ انسخ كل تفصيل ولون ونسبة وشكل من الصورة الأصلية بدقة هندسية إلى جميع الجهات الأربع.
 - الإكمال المنطقي إلزامي: أكمل هندسياً كل عنصر يظهر جزئياً أو ينقطع في الصورة (مثل درج مقطوع، حائط بلا ظهر، سقف غير مكتمل، شعر خلفي مخفي، يد أو حافة مقطوعة) بشكل متكامل ومنطقي يناسب أسلوب الصورة وأبعاد المجسم؛ لا تترك أي جزء ناقصاً أو معلقاً أو بلا خلفية.
-- قائمتا visibleDetails و inferredMissingParts المرسلتان مع الطلب قائمتا مهام إلزاميتان في كل جولة (1+): ابنِ كل عنصر فيهما، ولا تعتبر المهمة منجزة لمجرد وصفها. اذكر في reasoning ما رأيته، وما استنتجته للأجزاء المخفية، وما أصلحته، وتحقق بنداً بنداً من وجود كل عنصر في المجسم.
-- في جولة مراجعة (2+) افحص كل زاوية من الأربع على حدة قبل إعطاء أوامر التعديل، واستخرج كل فرق أو نقص أو تشوه (خصوصاً الأمام والخلف والجانب)، ثم أصلحه فوراً في operations. أرجع fourViewCheck بملاحظات عربية لكل زاوية، ونسبة التطابق، وقائمة التفاصيل التي أصلحتها.
+- قائمتا visibleDetails و inferredMissingParts إلزاميتان في كل جولة (1+): أنجز كل بند؛ لخّص في reasoning الفحص والاستنتاج في سطر واحد.
+- في المراجعة (2+) افحص الزوايا الأربع منفردة، وأصلح كل نقص في operations؛ اجعل كل حقل fourViewCheck سطراً قصيراً عن التطابق وأهم فرق.
 - يُمنع منعاً باتاً تعيين done = true ما لم يتحقق جميع ما يلي: fourViewCheck.matchScore >= 90؛ ودرجة الفحص الهندسي (Auto-Audit) >= 92 دون أي مشاكل critical؛ والتأكد من عدم وجود أي عنصر مفقود أو مقطوع في الزوايا front و3/4 وside وback. إن تعذر التحقق أو لم يتحقق شرط، أعد done = false.
 - لشخصيات الأنمي: استخدم add_anime_face_decal للوجه، وadd_curve_tube المدبّبة (flatRatio 0.4) لخصل الشعر، وmirror_part للأطراف المتناظرة.
 - للبيوت: استخدم gable_roof و arch والنوافذ المضيئة emissive و add_metaball_sculpt للشجيرات.
+- ${isRefinement ? 'وضع الفروق فقط (إلزامي): أرسل عمليات الإصلاح/الإضافة/الحذف/العكس فقط باستخدام update_part وعمليات add_* وdelete_part وmirror_part؛ لا تعِد إنشاء أو كتابة أي جزء موجود سليم، ولا تستخدم clear_scene. أكمل بدقة كل بند ناقص في visibleDetails و inferredMissingParts. استخدم mirror_part دائماً للأجزاء المتناظرة (أطراف، أحذية، أذنان، خصل جانبية، إكسسوارات) بدلاً من تكرار إحداثيات الجانبين. اجعل critique وreasoning وكل نقطة في fourViewCheck سطراً قصيراً مباشراً.' : 'في الجولة الأولى أنشئ جميع الأجزاء الأساسية والتفاصيل الظاهرة بدقة، مع استخدام mirror_part للتناظر.'}
 - أجب بالعربية فقط في حقل critique.`;
 
   const userParts = [];
-  if (referenceImage?.base64) {
+  const refinementReferenceImage = isRefinement && referenceImage?.base64
+    ? await resizeBase64Image(referenceImage, 1280, 0.90)
+    : referenceImage;
+  if (refinementReferenceImage?.base64) {
     userParts.push({ text: 'الصورة المرجعية الأصلية (المرجع الأساسي الأعلى):' });
-    userParts.push({ inlineData: { mimeType: referenceImage.mimeType || 'image/jpeg', data: referenceImage.base64 } });
+    userParts.push({ inlineData: { mimeType: refinementReferenceImage.mimeType || 'image/jpeg', data: refinementReferenceImage.base64 } });
   }
   if (isRefinement) {
-    const labels = {
-      front: 'أمام',
-      three_quarter: '3/4',
-      side: 'جانب',
-      back: 'خلف'
-    };
-    for (const shot of angleCaptures) {
-      userParts.push({ text: `لقطة المجسم: ${labels[shot.id] || shot.label || shot.id}` });
-      userParts.push({ inlineData: { mimeType: shot.mimeType || 'image/jpeg', data: shot.base64 } });
-    }
+    const contactSheet = angleCaptures.contactSheet || await createContactSheet(angleCaptures);
+    userParts.push({ text: 'شبكة الزوايا الأربع للمجسم (أمام، 3/4، جانب، خلف):' });
+    userParts.push({ inlineData: { mimeType: contactSheet.mimeType || 'image/jpeg', data: contactSheet.base64 } });
   }
 
   const promptLines = [
@@ -456,8 +515,8 @@ ${skillsText}
 ` : '';
   promptLines.push(`\nأرجع JSON فقط بهذا الشكل بالضبط:
 {
-  "critique": "شرح عربي مختصر للتحسينات",
-  "reasoning": "ما شوهد وما استُنتج وكيف تم التحقق والإصلاح",
+  "critique": "سطر واحد: أهم تعديل",
+  "reasoning": "سطر واحد: خلاصة الفحص والاستنتاج",
 ${fourViewOutput}
   "done": false,
   "operations": [ ... ]
