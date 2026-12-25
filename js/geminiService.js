@@ -83,12 +83,27 @@ export async function listAvailableModels(apiKey, signal) {
   if (!res.ok) throw new Error(parseApiError(res.status, await res.text()));
   const data = await res.json();
   return (data.models || [])
-    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .filter((m) => {
+      const name = m.name.replace(/^models\//, '');
+      return (m.supportedGenerationMethods || []).includes('generateContent')
+        && /gemini/i.test(name)
+        && !/(tts|audio|image|embedding|live|robotics|computer-use|veo|imagen|learnlm)/i.test(name);
+    })
     .map((m) => ({
       id: m.name.replace(/^models\//, ''),
       label: m.displayName || m.name.replace(/^models\//, '')
     }))
-    .filter((m) => /gemini/i.test(m.id));
+    .sort((a, b) => {
+      const rank = (id) => {
+        if (/^gemini-\d+(?:\.\d+)?-flash(?:-\d{3})?$/i.test(id)) return 0;
+        if (/^gemini-\d+(?:\.\d+)?-pro(?:-\d{3})?$/i.test(id)) return 1;
+        return 2;
+      };
+      const categoryOrder = rank(a.id) - rank(b.id);
+      return categoryOrder || (categoryOrder === 0 && rank(a.id) < 2
+        ? b.id.localeCompare(a.id, undefined, { numeric: true })
+        : 0);
+    });
 }
 
 async function callGenerateContent({ apiKey, model, payload, signal }) {
