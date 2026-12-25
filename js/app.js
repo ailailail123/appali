@@ -500,7 +500,14 @@ function populateSettingsForm() {
   const s = loadSettings();
   state.settings = s;
   $('setGeminiKey').value = s.geminiApiKey;
-  $('setGeminiModel').value = s.geminiModel;
+  const modelSelect = $('setGeminiModel');
+  modelSelect.querySelector('option[data-saved-model]')?.remove();
+  if (![...modelSelect.options].some((option) => option.value === s.geminiModel)) {
+    const savedModelOption = new Option(s.geminiModel, s.geminiModel);
+    savedModelOption.dataset.savedModel = 'true';
+    modelSelect.add(savedModelOption);
+  }
+  modelSelect.value = s.geminiModel;
   $('setCommandMode').value = s.commandMode;
   $('setMaxRounds').value = String(s.maxRounds);
   $('setShading').value = s.defaultShading;
@@ -681,11 +688,15 @@ function bindEvents() {
   });
   $('btnToggleKeyVis').addEventListener('click', () => {
     const input = $('setGeminiKey');
-    input.type = input.type === 'password' ? 'text' : 'password';
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+    $('btnToggleKeyVis').textContent = isHidden ? 'إخفاء' : 'إظهار';
   });
   $('btnFetchModels').addEventListener('click', async () => {
     const key = $('setGeminiKey').value.trim();
     const info = $('modelFetchInfo');
+    const modelSelect = $('setGeminiModel');
+    const savedModel = loadSettings().geminiModel;
     info.textContent = 'جاري جلب الموديلات المتاحة...';
     try {
       const models = await listAvailableModels(key);
@@ -693,8 +704,10 @@ function bindEvents() {
         info.textContent = 'لم يتم العثور على موديلات Gemini تدعم generateContent.';
         return;
       }
-      $('geminiModelsList').innerHTML = models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join('');
-      info.textContent = `تم العثور على ${models.length} موديل. اضغط داخل الحقل لاختيار الموديل.`;
+      modelSelect.replaceChildren(...models.map((model) => new Option(model.id, model.id)));
+      const selectedModel = models.some((model) => model.id === savedModel) ? savedModel : models[0].id;
+      modelSelect.value = selectedModel;
+      info.textContent = `تم العثور على ${models.length} موديل. الموديل المختار: ${selectedModel}`;
       toast(`تم تحديث قائمة الموديلات (${models.length}).`, 'ok');
     } catch (err) {
       info.textContent = err.message;

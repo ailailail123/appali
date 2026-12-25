@@ -157,8 +157,7 @@
         <label class="field-label" for="setGeminiKey">مفتاح Gemini API (BYOK)</label>
         <div class="input-with-btn"><input type="password" id="setGeminiKey" placeholder="AIza..." autocomplete="off" /><button class="btn btn-sm btn-ghost" id="btnToggleKeyVis" type="button">إظهار</button></div>
         <label class="field-label" for="setGeminiModel">موديل Gemini</label>
-        <div class="input-with-btn"><input type="text" id="setGeminiModel" list="geminiModelsList" placeholder="gemini-2.5-flash" /><button class="btn btn-sm btn-secondary" id="btnFetchModels" type="button">جلب المتاح</button></div>
-        <datalist id="geminiModelsList"><option value="gemini-2.5-flash">Gemini 2.5 Flash</option><option value="gemini-2.5-pro">Gemini 2.5 Pro</option></datalist>
+        <div class="input-with-btn"><select id="setGeminiModel"><option value="gemini-2.5-flash">gemini-2.5-flash</option><option value="gemini-2.5-pro">gemini-2.5-pro</option><option value="gemini-2.0-flash">gemini-2.0-flash</option></select><button class="btn btn-sm btn-secondary" id="btnFetchModels" type="button">جلب المتاح</button></div>
         <small id="modelFetchInfo" class="helper-text"></small>
         <div class="grid-2 mt-sm">
           <div><label class="field-label" for="setCommandMode">طريقة أوامر النحت</label><select id="setCommandMode"><option value="json">JSON منظّم</option><option value="function_calling">Function Calling</option></select></div>
