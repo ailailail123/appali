@@ -234,6 +234,9 @@ export class SculptViewer3D {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d');
+    const contactSheetCanvas = document.createElement('canvas');
+    contactSheetCanvas.width = contactSheetCanvas.height = 1024;
+    const contactSheetContext = contactSheetCanvas.getContext('2d');
     const image = ctx.createImageData(size, size);
     const lut = Uint8Array.from({ length: 256 }, (_, i) => {
       const linear = i / 255;
@@ -290,9 +293,25 @@ export class SculptViewer3D {
           }
         }
         ctx.putImageData(image, 0, 0);
+        const tileX = view.id === 'three_quarter' || view.id === 'back' ? 512 : 0;
+        const tileY = view.id === 'side' || view.id === 'back' ? 512 : 0;
+        contactSheetContext.drawImage(canvas, tileX, tileY, 512, 512);
+        contactSheetContext.font = 'bold 24px sans-serif';
+        contactSheetContext.textBaseline = 'top';
+        const labelWidth = contactSheetContext.measureText(view.label).width;
+        contactSheetContext.fillStyle = 'rgba(15, 20, 32, 0.82)';
+        contactSheetContext.fillRect(tileX + 12, tileY + 12, labelWidth + 20, 38);
+        contactSheetContext.fillStyle = '#ffffff';
+        contactSheetContext.fillText(view.label, tileX + 22, tileY + 18);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
         captures.push({ id: view.id, label: view.label, dataUrl, base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
       }
+      const contactSheetDataUrl = contactSheetCanvas.toDataURL('image/jpeg', 0.92);
+      captures.contactSheet = {
+        dataUrl: contactSheetDataUrl,
+        base64: contactSheetDataUrl.split(',')[1],
+        mimeType: 'image/jpeg'
+      };
     } finally {
       this.renderer.setRenderTarget(previous.renderTarget);
       this.scene.background = previous.background;
