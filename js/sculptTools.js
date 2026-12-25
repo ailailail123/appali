@@ -438,6 +438,32 @@ export function executeSculptOperations(rootGroup, operations = [], options = {}
   return { applied, errors };
 }
 
+export async function executeSculptOperationsStepByStep(rootGroup, operations = [], options = {}) {
+  const { onStep, stepDelayMs = 110, signal, ...executionOptions } = options;
+  const list = Array.isArray(operations) ? operations.slice(0, 120) : [];
+  const result = { applied: [], errors: [] };
+  for (let index = 0; index < list.length; index++) {
+    if (signal?.aborted) throw new DOMException('تم إيقاف بناء المجسم.', 'AbortError');
+    const operation = list[index];
+    const stepResult = executeSculptOperations(rootGroup, [operation], executionOptions);
+    result.applied.push(...stepResult.applied);
+    result.errors.push(...stepResult.errors);
+    if (onStep) {
+      await onStep({
+        index: index + 1,
+        total: list.length,
+        operation,
+        applied: stepResult.applied,
+        errors: stepResult.errors
+      });
+    }
+    if (index < list.length - 1 && stepDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, stepDelayMs));
+    }
+  }
+  return result;
+}
+
 export function updateSceneShading(rootGroup, shadingMode = 'anime', showOutlines = true) {
   if (!rootGroup) return;
   rootGroup.traverse((obj) => {
