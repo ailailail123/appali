@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1420" />
+  <title>استوديو نحت 3D — Gemini + Three.js</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">3D</div>
+      <div>
+        <h1>استوديو نحت 3D بالذكاء الاصطناعي</h1>
+        <span class="brand-sub">Gemini + مهارات النحت + حلقة فحص من 4 زوايا</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div class="status-pill" id="statusPill" data-tone="ready">
+        <span class="status-dot"></span><span id="statusText">جاهز</span>
+      </div>
+      <button class="btn btn-primary" id="btnExportGlb" title="تصدير المجسم بصيغة GLB">تصدير GLB</button>
+      <button class="btn btn-ghost" id="btnOpenSettings" aria-label="الإعدادات ومفاتيح API">الإعدادات والمفاتيح</button>
+    </div>
+  </header>
+
+  <div class="progress-bar-wrap" id="progressWrap" hidden>
+    <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+    <span id="progressLabel">جاري العمل...</span>
+  </div>
+
+  <main class="studio-layout">
+    <aside class="panel panel-input" id="panelInput">
+      <section class="card">
+        <h2>1. الصورة المرجعية والوصف</h2>
+        <label class="dropzone" id="uploadDropZone" for="imageUpload">
+          <input type="file" id="imageUpload" accept="image/*" hidden />
+          <div id="dropPlaceholder" class="drop-placeholder">
+            <span class="drop-icon">📷</span>
+            <strong>اضغط لاختيار صورة أو اسحبها هنا</strong>
+            <small>شخصية أنمي (A-Pose يفضل) • بيت • سلاح • غرض</small>
+          </div>
+          <div id="previewWrap" class="preview-wrap" hidden>
+            <img id="previewImg" alt="معاينة الصورة المرجعية" />
+            <button type="button" class="btn-chip-close" id="btnClearImage" aria-label="إزالة الصورة">✕</button>
+          </div>
+        </label>
+        <label class="field-label" for="promptInput">وصف إضافي أو تعديلات مطلوبة</label>
+        <textarea id="promptInput" rows="3" placeholder="مثال: شخصية أنمي بشعر أحمر طويل وزي مدرسي أسود..."></textarea>
+        <div class="action-grid">
+          <button class="btn btn-secondary" id="btnAnalyze">تحليل الصورة</button>
+          <button class="btn btn-accent" id="btnSculptLoop">ابدأ النحت (حلقات Gemini)</button>
+        </div>
+        <div class="action-grid mt-sm">
+          <button class="btn btn-ghost" id="btnRefineOnce">جولة تحسين إضافية</button>
+          <button class="btn btn-ghost" id="btnExternal3D" title="يتطلب إعداد رابط وسيط خارجي">تحويل خارجي (Image-to-3D)</button>
+        </div>
+        <button class="btn btn-danger w-full mt-sm" id="btnStop" hidden>إيقاف الجلسة الحالية</button>
+      </section>
+      <section class="card" id="analysisResult" hidden></section>
+      <section class="card">
+        <h2>نماذج تجربة فورية (بدون مفتاح)</h2>
+        <div class="preset-list">
+          <button class="btn btn-preset" data-preset="anime_hero">شخصية أنمي بالخصل</button>
+          <button class="btn btn-preset" data-preset="anime_house">بيت ياباني + حديقة</button>
+          <button class="btn btn-preset" data-preset="anime_sword">سيف خيالي متوهج</button>
+        </div>
+      </section>
+      <section class="card">
+        <h2>استيراد وحفظ الملفات</h2>
+        <div class="action-grid">
+          <label class="btn btn-ghost file-btn">استيراد GLB محلي<input type="file" id="glbImport" accept=".glb,.gltf" hidden /></label>
+          <button class="btn btn-ghost" id="btnExportJson">حفظ مخطط JSON</button>
+        </div>
+        <label class="btn btn-ghost file-btn w-full mt-sm">فتح مخطط JSON محفوظ<input type="file" id="jsonImport" accept=".json" hidden /></label>
+      </section>
+    </aside>
+
+    <section class="viewport-column" id="panelViewport">
+      <div class="viewport-box" id="viewportBox">
+        <canvas id="viewerCanvas"></canvas>
+        <div class="viewport-toolbar">
+          <button class="tool-btn" id="btnResetCam" title="إعادة ضبط الكاميرا">تأطير</button>
+          <button class="tool-btn active" id="btnToggleToon" title="تبديل Cel-Shading">أنمي</button>
+          <button class="tool-btn" id="btnToggleWire" title="شبكة المضلعات">شبكة</button>
+          <button class="tool-btn active" id="btnToggleGrid" title="إظهار الأرضية">أرضية</button>
+          <button class="tool-btn" id="btnToggleRotate" title="تدوير تلقائي">دوران</button>
+          <button class="tool-btn" id="btnCapture4" title="التقاط لقطات الـ 4 زوايا">4 زوايا</button>
+          <button class="tool-btn danger" id="btnClearScene" title="مسح المشهد">مسح</button>
+        </div>
+        <div class="viewport-hint">اسحب للتدوير • اصبعين للتقريب والتحريك</div>
+      </div>
+      <div class="filmstrip-card">
+        <div class="filmstrip-head"><h3>عين النحّات — لقطات الـ 4 زوايا المرسلة لـ Gemini</h3></div>
+        <div class="angle-filmstrip" id="angleFilmstrip"></div>
+      </div>
+    </section>
+
+    <aside class="panel panel-inspector" id="panelInspector">
+      <div class="tabs-bar">
+        <button class="tab-btn active" data-panel-tab="audit">الفحص</button>
+        <button class="tab-btn" data-panel-tab="skills">المهارات</button>
+        <button class="tab-btn" data-panel-tab="rounds">الجولات</button>
+      </div>
+      <div class="tab-pane active" data-tab-pane="audit">
+        <div class="metrics-row">
+          <div class="metric-card"><span>الجودة</span><strong id="metricScore" data-level="good">0/100</strong></div>
+          <div class="metric-card"><span>الأجزاء</span><strong id="metricParts">0</strong></div>
+          <div class="metric-card"><span>المثلثات</span><strong id="metricTris">0</strong></div>
+        </div>
+        <div class="card compact"><h3>ملاحظات الفحص التلقائي</h3><div id="auditIssues" class="scroll-list"></div></div>
+        <div class="card compact"><h3>شجرة الأجزاء (Named Hierarchy)</h3><div id="partsList" class="scroll-list parts-scroll"></div></div>
+      </div>
+      <div class="tab-pane" data-tab-pane="skills">
+        <div class="card compact">
+          <div class="card-head-row"><h3>مكتبة مهارات النحت (.md)</h3><button class="btn btn-sm btn-primary" id="btnAddSkill">+ مهارة</button></div>
+          <p class="helper-text">الموقع يختار تلقائياً المهارات المفعّلة المناسبة ويرسلها لـ Gemini مع كل جولة.</p>
+          <label class="btn btn-ghost file-btn w-full mt-sm">استيراد ملف مهارة .md<input type="file" id="skillFileInput" accept=".md,.txt" hidden /></label>
+          <div id="skillsList" class="skills-list mt-sm"></div>
+        </div>
+      </div>
+      <div class="tab-pane" data-tab-pane="rounds">
+        <div class="card compact">
+          <h3>سجل جولات النحت (استعادة آمنة)</h3>
+          <p class="helper-text">اضغط «استعادة» على أي جولة للرجوع لها إذا لم تعجبك الجولة الأحدث.</p>
+          <div id="roundsList" class="rounds-list"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <nav class="mobile-nav" aria-label="التنقل السريع">
+    <button class="mnav-btn" data-mobile-view="input">التوليد</button>
+    <button class="mnav-btn active" data-mobile-view="viewport">المجسم 3D</button>
+    <button class="mnav-btn" data-mobile-view="inspector">الفحص والمهارات</button>
+  </nav>
+
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head"><h2 id="settingsTitle">إعدادات مفاتيح API والمحرك</h2><button class="btn-chip-close" data-close-modal="settingsModal">✕</button></div>
+      <div class="modal-body">
+        <div class="security-note">مفتاحك يُحفظ <strong>داخل متصفحك فقط (localStorage)</strong> ولا يُرفع أبداً إلى GitHub أو أي سيرفر تابع لنا.</div>
+        <label class="field-label" for="setGeminiKey">مفتاح Gemini API (BYOK)</label>
+        <div class="input-with-btn"><input type="password" id="setGeminiKey" placeholder="AIza..." autocomplete="off" /><button class="btn btn-sm btn-ghost" id="btnToggleKeyVis" type="button">إظهار</button></div>
+        <label class="field-label" for="setGeminiModel">موديل Gemini</label>
+        <div class="input-with-btn"><input type="text" id="setGeminiModel" list="geminiModelsList" placeholder="gemini-2.5-flash" /><button class="btn btn-sm btn-secondary" id="btnFetchModels" type="button">جلب المتاح</button></div>
+        <datalist id="geminiModelsList"><option value="gemini-2.5-flash">Gemini 2.5 Flash</option><option value="gemini-2.5-pro">Gemini 2.5 Pro</option></datalist>
+        <small id="modelFetchInfo" class="helper-text"></small>
+        <div class="grid-2 mt-sm">
+          <div><label class="field-label" for="setCommandMode">طريقة أوامر النحت</label><select id="setCommandMode"><option value="json">JSON منظّم</option><option value="function_calling">Function Calling</option></select></div>
+          <div><label class="field-label" for="setMaxRounds">عدد جولات النحت</label><select id="setMaxRounds"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></div>
+        </div>
+        <div class="grid-2 mt-sm">
+          <div><label class="field-label" for="setShading">التظليل الافتراضي</label><select id="setShading"><option value="anime">أنمي (Cel-Shading)</option><option value="standard">قياسي (PBR)</option></select></div>
+          <div class="checkbox-align"><label class="switch-row"><input type="checkbox" id="setOutline" checked /><span>حدود حبر الأنمي (Outline)</span></label></div>
+        </div>
+        <hr class="sep" />
+        <h3>ربط محرك Image-to-3D خارجي (اختياري)</h3>
+        <label class="field-label" for="set3DProvider">نوع الموصّل</label>
+        <select id="set3DProvider"><option value="custom_proxy">وسيط مخصص (Custom Proxy / Worker)</option><option value="hf_gradio">Hugging Face Endpoint / Proxy</option><option value="meshy">Meshy</option><option value="tripo">Tripo</option></select>
+        <label class="field-label" for="set3DUrl">رابط نقطة التحويل (URL)</label><input type="url" id="set3DUrl" placeholder="https://your-worker.workers.dev/generate" />
+        <label class="field-label" for="set3DKey">مفتاح الخدمة الخارجية (اختياري)</label><input type="password" id="set3DKey" placeholder="Bearer token..." autocomplete="off" />
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-danger" id="btnClearKeys" type="button">مسح المفاتيح</button>
+        <button class="btn btn-ghost" id="btnTestKey" type="button">اختبار Gemini</button>
+        <button class="btn btn-primary" id="btnSaveSettings" type="button">حفظ الإعدادات</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="skillModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="skillModalTitle">
+      <div class="modal-head"><h2 id="skillModalTitle">إضافة مهارة نحت مخصّصة</h2><button class="btn-chip-close" data-close-modal="skillModal">✕</button></div>
+      <div class="modal-body">
+        <label class="field-label" for="customSkillName">اسم المهارة</label><input type="text" id="customSkillName" placeholder="مثال: أجنحة ودروع أنمي" />
+        <div class="grid-2 mt-sm">
+          <div><label class="field-label" for="customSkillCategory">التصنيف</label><select id="customSkillCategory"><option value="general">عام</option><option value="character">شخصية أنمي</option><option value="house">بيت / عمارة</option><option value="prop">سلاح / غرض</option><option value="qa">فحص ومراجعة</option></select></div>
+          <div><label class="field-label" for="customSkillKeywords">كلمات مفتاحية (بفاصلة)</label><input type="text" id="customSkillKeywords" placeholder="armor, wings, درع, أجنحة" /></div>
+        </div>
+        <label class="field-label" for="customSkillBody">قواعد النحت والتعليمات (Markdown)</label><textarea id="customSkillBody" rows="7" placeholder="اكتب خطوات النحت والأبعاد وأسماء الأجزاء والألوان..."></textarea>
+      </div>
+      <div class="modal-foot"><button class="btn btn-ghost" data-close-modal="skillModal" type="button">إلغاء</button><button class="btn btn-primary" id="btnSaveSkill" type="button">حفظ المهارة</button></div>
+    </div>
+  </div>
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
