@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sculpt-studio-shell-v8';
+const CACHE_NAME = 'sculpt-studio-shell-v9';
 const APP_SHELL = [
   './',
   './index.html',
@@ -15,6 +15,11 @@ const APP_SHELL = [
   './js/geminiService.js',
   './js/meshService.js',
   './js/app.js',
+  './vendor/three/build/three.module.js',
+  './vendor/three/examples/jsm/controls/OrbitControls.js',
+  './vendor/three/examples/jsm/loaders/GLTFLoader.js',
+  './vendor/three/examples/jsm/exporters/GLTFExporter.js',
+  './vendor/three/examples/jsm/objects/MarchingCubes.js',
   './skills/anime-character.md',
   './skills/hair-curves.md',
   './skills/architecture.md',

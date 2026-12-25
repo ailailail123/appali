@@ -334,6 +334,7 @@ export function executeSculptOperations(rootGroup, operations = [], options = {}
         const clone = source.clone(true);
         clone.name = targetId;
         clone.position.x = -source.position.x;
+        clone.scale.x *= -1;
         clone.rotation.set(source.rotation.x, -source.rotation.y, -source.rotation.z);
         clone.userData = { ...source.userData, mirroredFrom: sourceId };
         if (source.isMesh && source.material) clone.material = source.material.clone();
