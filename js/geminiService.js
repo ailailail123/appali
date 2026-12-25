@@ -8,7 +8,7 @@ import { SCULPT_SYSTEM_CONTRACT } from './config.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
-export async function resizeImageToBase64(file, maxDim = 1024, quality = 0.85) {
+export async function resizeImageToBase64(file, maxDim = 1536, quality = 0.92) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
@@ -205,7 +205,20 @@ const SCULPT_FUNCTION_DECLARATION = {
       critique: { type: 'STRING', description: 'شرح مختصر بالعربية للتحسينات أو الأخطاء التي أُصلحت في هذه الجولة.' },
       reasoning: { type: 'STRING', description: 'تفكير عربي مختصر: ما الذي شوهد واستُنتج للأجزاء المخفية وما الأخطاء التي صُححت.' },
       done: { type: 'BOOLEAN', description: 'true إذا أصبح المجسم متقناً ولا يحتاج جولة إضافية.' },
-      operationsJson: { type: 'STRING', description: 'مصفوفة JSON صالحة تحتوي عمليات النحت المدعومة (operations).' }
+      operationsJson: { type: 'STRING', description: 'مصفوفة JSON صالحة تحتوي عمليات النحت المدعومة (operations).' },
+      fourViewCheck: {
+        type: 'OBJECT',
+        description: 'تقرير مطابقة الزوايا الأربع مع الصورة المرجعية الأصلية، مطلوب في جولات المراجعة.',
+        properties: {
+          frontMatch: { type: 'STRING', description: 'مقارنة أمام مع المرجع: نسبة التطابق والتفاصيل المفقودة أو المختلفة في الوجه والشعر والملابس والبناء.' },
+          threeQuarterMatch: { type: 'STRING', description: 'مقارنة 3/4 مع المرجع وعمق المجسم.' },
+          sideMatch: { type: 'STRING', description: 'مقارنة جانب مع المرجع وسماكة وتدرج الأجزاء.' },
+          backMatch: { type: 'STRING', description: 'التحقق من اكتمال الخلف هندسياً ومنطقياً ومطابقته للأسلوب دون فراغات أو قطع.' },
+          missingDetailsFixed: { type: 'ARRAY', items: { type: 'STRING' }, description: 'التفاصيل المفقودة أو الرديئة التي أصلحتها هذه الجولة.' },
+          matchScore: { type: 'NUMBER', minimum: 0, maximum: 100, description: 'دقة مطابقة المجسم للصورة المرجعية من 0 إلى 100.' }
+        },
+        required: ['frontMatch', 'threeQuarterMatch', 'sideMatch', 'backMatch', 'missingDetailsFixed', 'matchScore']
+      }
     },
     required: ['critique', 'reasoning', 'done', 'operationsJson']
   }
@@ -225,7 +238,7 @@ export async function runSculptRound({
   auditReport = null,
   signal
 }) {
-  const isRefinement = roundNumber > 1 && angleCaptures.length > 0;
+  const isRefinement = roundNumber > 1;
   const systemText = `أنت نحّات ثلاثي الأبعاد محترف تعمل داخل محرك Three.js.
 ${SCULPT_SYSTEM_CONTRACT}
 
@@ -235,22 +248,31 @@ ${skillsText}
 قواعد صارمة:
 - إذا كانت الجولة 1: ابدأ بـ { "op": "clear_scene" } وابنِ مجسماً غنياً جداً بالتفاصيل الدقيقة ومطابقاً للمرجع، لا تكتفِ بأشكال بدائية عامة. استخدم 45–90 عملية على الأقل للأجسام والشخصيات المعقدة، ويمكن زيادة العدد حتى 120، مع إبقاء المجسم مرتبطاً بالأرض Y = 0.
 - طابق كل تفصيل ظاهر في الصورة المرجعية: تسريحة الشعر وخصلاته المتفرقة، لون العينين، الياقة، الأزرار، الحزام، الحذاء، الإكسسوارات، الحواف، النقوش، الألوان والنسب. مثّل التفاصيل الصغيرة بأجزاء منفصلة مسماة وهندسة مناسبة ولا تتجاهلها لصالح شكل عام.
+- الصورة الأصلية أولاً: الصورة المرجعية الأصلية هي المرجع الأعلى المطلق (Ground Truth). إذا تعارضت أو بهتت لقطات الزوايا الأربع، فلا تتنازل عن أي تفصيل موجود في الصورة الأصلية؛ انسخ كل تفصيل ولون ونسبة وشكل من الصورة الأصلية بدقة هندسية إلى جميع الجهات الأربع.
 - الإكمال المنطقي إلزامي: أكمل هندسياً كل عنصر يظهر جزئياً أو ينقطع في الصورة (مثل درج مقطوع، حائط بلا ظهر، سقف غير مكتمل، شعر خلفي مخفي، يد أو حافة مقطوعة) بشكل متكامل ومنطقي يناسب أسلوب الصورة وأبعاد المجسم؛ لا تترك أي جزء ناقصاً أو معلقاً أو بلا خلفية.
 - قائمتا visibleDetails و inferredMissingParts المرسلتان مع الطلب قائمتا مهام إلزاميتان في كل جولة (1+): ابنِ كل عنصر فيهما، ولا تعتبر المهمة منجزة لمجرد وصفها. اذكر في reasoning ما رأيته، وما استنتجته للأجزاء المخفية، وما أصلحته، وتحقق بنداً بنداً من وجود كل عنصر في المجسم.
-- إذا كانت جولة مراجعة (2+): قارن لقطات الزوايا الأربع بالصورة المرجعية بنداً بنداً؛ أنشئ في reasoning قائمة واضحة بالاختلافات (الأجزاء المفقودة، النسب والألوان غير المطابقة، والفراغات بين الأجزاء)، ثم أصلحها كلها وأضف أي تفصيل من visibleDetails أو inferredMissingParts لم يُبنَ بعد. افحص كذلك التقرير الهندسي، ولا تحذف المشهد بالكامل.
-- لا تعيّن done = true قبل التأكد من بناء جميع عناصر visibleDetails و inferredMissingParts، وسلامة لقطات الأمام و3/4 والجانب والخلف، ونتيجة Auto-Audit لا تقل عن 92/100 وعدم وجود مشكلة critical أو تداخل أو أجزاء طائرة أو غاطسة. إذا لم يتحقق أي شرط، أعد done = false ونفّذ إصلاحات إضافية؛ لا تدّعِ الاكتمال.
+- في جولة مراجعة (2+) افحص كل زاوية من الأربع على حدة قبل إعطاء أوامر التعديل، واستخرج كل فرق أو نقص أو تشوه (خصوصاً الأمام والخلف والجانب)، ثم أصلحه فوراً في operations. أرجع fourViewCheck بملاحظات عربية لكل زاوية، ونسبة التطابق، وقائمة التفاصيل التي أصلحتها.
+- يُمنع منعاً باتاً تعيين done = true ما لم يتحقق جميع ما يلي: fourViewCheck.matchScore >= 90؛ ودرجة الفحص الهندسي (Auto-Audit) >= 92 دون أي مشاكل critical؛ والتأكد من عدم وجود أي عنصر مفقود أو مقطوع في الزوايا front و3/4 وside وback. إن تعذر التحقق أو لم يتحقق شرط، أعد done = false.
 - لشخصيات الأنمي: استخدم add_anime_face_decal للوجه، وadd_curve_tube المدبّبة (flatRatio 0.4) لخصل الشعر، وmirror_part للأطراف المتناظرة.
 - للبيوت: استخدم gable_roof و arch والنوافذ المضيئة emissive و add_metaball_sculpt للشجيرات.
 - أجب بالعربية فقط في حقل critique.`;
 
   const userParts = [];
   if (referenceImage?.base64) {
-    userParts.push({ text: 'الصورة المرجعية الأصلية التي يجب مطابقة المجسم لها:' });
+    userParts.push({ text: 'الصورة المرجعية الأصلية (المرجع الأساسي الأعلى):' });
     userParts.push({ inlineData: { mimeType: referenceImage.mimeType || 'image/jpeg', data: referenceImage.base64 } });
   }
   if (isRefinement) {
-    userParts.push({ text: 'لقطات المجسم الحالي من 4 زوايا (أمام، 3/4، جانب، خلف):' });
-    for (const shot of angleCaptures) userParts.push({ inlineData: { mimeType: shot.mimeType, data: shot.base64 } });
+    const labels = {
+      front: 'أمام',
+      three_quarter: '3/4',
+      side: 'جانب',
+      back: 'خلف'
+    };
+    for (const shot of angleCaptures) {
+      userParts.push({ text: `لقطة المجسم: ${labels[shot.id] || shot.label || shot.id}` });
+      userParts.push({ inlineData: { mimeType: shot.mimeType || 'image/jpeg', data: shot.base64 } });
+    }
   }
 
   const promptLines = [
@@ -277,6 +299,15 @@ ${skillsText}
 
   if (commandMode === 'function_calling') {
     promptLines.push('\nاستدعِ الأداة apply_sculpt_round ومرّر operationsJson كمصفوفة JSON صالحة.');
+    const functionDeclaration = {
+      ...SCULPT_FUNCTION_DECLARATION,
+      parameters: {
+        ...SCULPT_FUNCTION_DECLARATION.parameters,
+        required: isRefinement
+          ? [...SCULPT_FUNCTION_DECLARATION.parameters.required, 'fourViewCheck']
+          : SCULPT_FUNCTION_DECLARATION.parameters.required
+      }
+    };
     userParts.push({ text: promptLines.join('\n') });
     const candidate = await callGenerateContent({
       apiKey,
@@ -285,7 +316,7 @@ ${skillsText}
       payload: {
         systemInstruction: { parts: [{ text: systemText }] },
         contents: [{ role: 'user', parts: userParts }],
-        tools: [{ functionDeclarations: [SCULPT_FUNCTION_DECLARATION] }],
+        tools: [{ functionDeclarations: [functionDeclaration] }],
         toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['apply_sculpt_round'] } },
         generationConfig: { temperature: isRefinement ? 0.35 : 0.45 }
       }
@@ -302,6 +333,7 @@ ${skillsText}
         critique: args.critique || 'تم تطبيق التعديلات عبر Function Calling.',
         reasoning: args.reasoning || '',
         done: Boolean(args.done),
+        fourViewCheck: args.fourViewCheck || null,
         operations: Array.isArray(ops) ? ops : (ops?.operations || [])
       };
     }
@@ -311,14 +343,25 @@ ${skillsText}
       critique: parsed.critique || 'تم تطبيق الجولة.',
       reasoning: parsed.reasoning || '',
       done: Boolean(parsed.done),
+      fourViewCheck: parsed.fourViewCheck || null,
       operations: Array.isArray(parsed.operations) ? parsed.operations : []
     };
   }
 
+  const fourViewOutput = isRefinement ? `  "fourViewCheck": {
+    "frontMatch": "مقارنة الأمام...",
+    "threeQuarterMatch": "مقارنة 3/4...",
+    "sideMatch": "مقارنة الجانب...",
+    "backMatch": "مقارنة الخلف...",
+    "missingDetailsFixed": [],
+    "matchScore": 0
+  },
+` : '';
   promptLines.push(`\nأرجع JSON فقط بهذا الشكل بالضبط:
 {
   "critique": "شرح عربي مختصر للتحسينات",
   "reasoning": "ما شوهد وما استُنتج وكيف تم التحقق والإصلاح",
+${fourViewOutput}
   "done": false,
   "operations": [ ... ]
 }`);
@@ -332,7 +375,26 @@ ${skillsText}
       contents: [{ role: 'user', parts: userParts }],
       generationConfig: {
         temperature: isRefinement ? 0.35 : 0.45,
-        responseMimeType: 'application/json'
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'OBJECT',
+          properties: {
+            critique: { type: 'STRING' },
+            reasoning: { type: 'STRING' },
+            done: { type: 'BOOLEAN' },
+            operations: { type: 'ARRAY', items: { type: 'OBJECT' } },
+            ...(isRefinement ? {
+              fourViewCheck: SCULPT_FUNCTION_DECLARATION.parameters.properties.fourViewCheck
+            } : {})
+          },
+          required: [
+            'critique',
+            'reasoning',
+            'done',
+            'operations',
+            ...(isRefinement ? ['fourViewCheck'] : [])
+          ]
+        }
       }
     }
   });
@@ -342,6 +404,7 @@ ${skillsText}
     critique: parsed.critique || (isRefinement ? 'تم تحسين المجسم.' : 'تم بناء المجسم الأولي.'),
     reasoning: parsed.reasoning || '',
     done: Boolean(parsed.done),
+    fourViewCheck: parsed.fourViewCheck || null,
     operations: Array.isArray(parsed.operations) ? parsed.operations : []
   };
 }

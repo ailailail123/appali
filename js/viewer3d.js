@@ -59,25 +59,26 @@ export class SculptViewer3D {
   }
 
   _setupLights() {
-    this.scene.add(new THREE.HemisphereLight('#f8fafc', '#334155', 1.15));
-    const key = new THREE.DirectionalLight('#fff7ed', 2);
-    key.position.set(4.5, 7.5, 5.5);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    key.shadow.camera.near = 1;
-    key.shadow.camera.far = 25;
-    key.shadow.camera.left = -5;
-    key.shadow.camera.right = 5;
-    key.shadow.camera.top = 5;
-    key.shadow.camera.bottom = -5;
-    key.shadow.bias = -0.0005;
-    this.scene.add(key);
-    const rim = new THREE.DirectionalLight('#60a5fa', 0.9);
-    rim.position.set(-4.5, 3.8, -5);
-    this.scene.add(rim);
-    const fill = new THREE.DirectionalLight('#fbcfe8', 0.45);
-    fill.position.set(-3.5, 2, 3.5);
-    this.scene.add(fill);
+    this.hemiLight = new THREE.HemisphereLight('#f8fafc', '#334155', 1.15);
+    this.scene.add(this.hemiLight);
+    this.keyLight = new THREE.DirectionalLight('#fff7ed', 2);
+    this.keyLight.position.set(4.5, 7.5, 5.5);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.camera.near = 1;
+    this.keyLight.shadow.camera.far = 25;
+    this.keyLight.shadow.camera.left = -5;
+    this.keyLight.shadow.camera.right = 5;
+    this.keyLight.shadow.camera.top = 5;
+    this.keyLight.shadow.camera.bottom = -5;
+    this.keyLight.shadow.bias = -0.0005;
+    this.scene.add(this.keyLight);
+    this.rimLight = new THREE.DirectionalLight('#60a5fa', 0.9);
+    this.rimLight.position.set(-4.5, 3.8, -5);
+    this.scene.add(this.rimLight);
+    this.fillLight = new THREE.DirectionalLight('#fbcfe8', 0.45);
+    this.fillLight.position.set(-3.5, 2, 3.5);
+    this.scene.add(this.fillLight);
   }
 
   _setupGround() {
@@ -180,7 +181,7 @@ export class SculptViewer3D {
     this.controls.update();
   }
 
-  captureMultiAngles(size = 512) {
+  captureMultiAngles(size = 1024) {
     const box = this.getActiveBounds();
     const center = new THREE.Vector3(0, 1, 0);
     const dimensions = new THREE.Vector3(2, 2, 2);
@@ -188,14 +189,14 @@ export class SculptViewer3D {
       box.getCenter(center);
       box.getSize(dimensions);
     }
+    size = Math.min(Math.max(1, Math.round(size)), this.renderer.capabilities.maxTextureSize);
     const maxDim = Math.max(dimensions.x, dimensions.y, dimensions.z, 1);
     const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 100);
-    const distance = (maxDim / (2 * Math.tan(36 * Math.PI / 360))) * 1.55;
     const views = [
-      { id: 'front', label: 'أمام', offset: [0, 0.06, 1] },
-      { id: 'three_quarter', label: '3/4', offset: [0.72, 0.28, 0.72] },
-      { id: 'side', label: 'جانب', offset: [1, 0.06, 0] },
-      { id: 'back', label: 'خلف', offset: [0, 0.08, -1] }
+      { id: 'front', label: 'أمام', yaw: 0 },
+      { id: 'three_quarter', label: '3/4', yaw: Math.PI / 4 },
+      { id: 'side', label: 'جانب', yaw: Math.PI / 2 },
+      { id: 'back', label: 'خلف', yaw: Math.PI }
     ];
     const target = new THREE.WebGLRenderTarget(size, size, {
       minFilter: THREE.LinearFilter,
@@ -207,11 +208,28 @@ export class SculptViewer3D {
       background: this.scene.background,
       grid: this.grid.visible,
       renderTarget: this.renderer.getRenderTarget(),
-      toneMapping: this.renderer.toneMapping
+      toneMapping: this.renderer.toneMapping,
+      toneMappingExposure: this.renderer.toneMappingExposure,
+      lights: [this.hemiLight, this.keyLight, this.rimLight, this.fillLight].map((light) => ({
+        light,
+        intensity: light.intensity,
+        color: light.color.clone(),
+        groundColor: light.isHemisphereLight ? light.groundColor.clone() : null
+      }))
     };
-    this.scene.background = new THREE.Color('#dfe6f0');
+    this.scene.background = new THREE.Color('#e5e7eb');
     this.grid.visible = false;
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1;
+    this.hemiLight.intensity = 1.3;
+    this.hemiLight.color.set('#ffffff');
+    this.hemiLight.groundColor.set('#9ca3af');
+    this.keyLight.intensity = 1.65;
+    this.keyLight.color.set('#ffffff');
+    this.rimLight.intensity = 0.55;
+    this.rimLight.color.set('#ffffff');
+    this.fillLight.intensity = 0.6;
+    this.fillLight.color.set('#ffffff');
     const pixels = new Uint8Array(size * size * 4);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
@@ -225,7 +243,35 @@ export class SculptViewer3D {
     const captures = [];
     try {
       for (const view of views) {
-        const direction = new THREE.Vector3(...view.offset).normalize();
+        const direction = new THREE.Vector3(Math.sin(view.yaw), 0, Math.cos(view.yaw));
+        const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize();
+        const up = new THREE.Vector3().crossVectors(direction, right).normalize();
+        const tanHalfFov = Math.tan(camera.fov * Math.PI / 360);
+        const fillRatio = 0.8;
+        let distance = maxDim;
+        if (!box.isEmpty()) {
+          distance = 0;
+          for (let x = 0; x < 2; x++) {
+            for (let y = 0; y < 2; y++) {
+              for (let z = 0; z < 2; z++) {
+                const corner = new THREE.Vector3(
+                  x ? box.max.x : box.min.x,
+                  y ? box.max.y : box.min.y,
+                  z ? box.max.z : box.min.z
+                ).sub(center);
+                const depth = corner.dot(direction);
+                const horizontal = Math.abs(corner.dot(right));
+                const vertical = Math.abs(corner.dot(up));
+                distance = Math.max(
+                  distance,
+                  depth + horizontal / (tanHalfFov * fillRatio),
+                  depth + vertical / (tanHalfFov * fillRatio)
+                );
+              }
+            }
+          }
+          distance += maxDim * 0.015;
+        }
         camera.position.copy(center).addScaledVector(direction, distance);
         camera.lookAt(center);
         camera.updateMatrixWorld(true);
@@ -244,12 +290,7 @@ export class SculptViewer3D {
           }
         }
         ctx.putImageData(image, 0, 0);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-        ctx.fillRect(10, 10, 110, 30);
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = 'bold 16px sans-serif';
-        ctx.fillText(view.id.toUpperCase(), 20, 31);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
         captures.push({ id: view.id, label: view.label, dataUrl, base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
       }
     } finally {
@@ -257,6 +298,12 @@ export class SculptViewer3D {
       this.scene.background = previous.background;
       this.grid.visible = previous.grid;
       this.renderer.toneMapping = previous.toneMapping;
+      this.renderer.toneMappingExposure = previous.toneMappingExposure;
+      previous.lights.forEach(({ light, intensity, color, groundColor }) => {
+        light.intensity = intensity;
+        light.color.copy(color);
+        if (groundColor) light.groundColor.copy(groundColor);
+      });
       target.dispose();
     }
     return captures;
