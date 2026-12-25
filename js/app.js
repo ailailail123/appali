@@ -136,6 +136,14 @@ function renderRoundsHistory() {
   el.innerHTML = `<div class="empty-inline">تطور الجودة: ${escapeHtml(qualityTrail)}/100</div>` + state.rounds.map((r, idx) => {
     const active = idx === state.activeRoundIndex ? 'active' : '';
     const changedParts = (r.changedParts || []).slice(0, 8).join('، ');
+    const fourViewCheck = r.fourViewCheck;
+    const angleChecks = fourViewCheck ? [
+      ['أمام', fourViewCheck.frontMatch],
+      ['3/4', fourViewCheck.threeQuarterMatch],
+      ['جانب', fourViewCheck.sideMatch],
+      ['خلف', fourViewCheck.backMatch]
+    ].map(([label, note]) => `<div><strong>${label}:</strong> ${escapeHtml(note || 'لا توجد ملاحظة.')}</div>`).join('') : '';
+    const fixedDetails = fourViewCheck?.missingDetailsFixed;
     return `<div class="round-card ${active}">
         <div class="round-head">
           <strong>جولة ${r.round}</strong>
@@ -143,6 +151,11 @@ function renderRoundsHistory() {
         </div>
         ${r.reasoning ? `<div class="round-reasoning"><strong>تفكير النحّات</strong><p>${escapeHtml(r.reasoning)}</p></div>` : ''}
         <p>${escapeHtml(r.critique || '')}</p>
+        ${fourViewCheck ? `<div class="round-reasoning four-view-report">
+          <strong>تقرير مطابقة الزوايا الأربع — ${Number(fourViewCheck.matchScore) || 0}%</strong>
+          ${angleChecks}
+          <div><strong>تفاصيل أُصلحت:</strong> ${escapeHtml(Array.isArray(fixedDetails) && fixedDetails.length ? fixedDetails.join('، ') : 'لا توجد تفاصيل مسجلة.')}</div>
+        </div>` : ''}
         ${changedParts ? `<small class="helper-text">الأجزاء المعدّلة/المضافة: ${escapeHtml(changedParts)}</small>` : ''}
         <button class="btn btn-sm btn-ghost" data-restore-round="${idx}">استعادة هذه الجولة</button>
       </div>`;
@@ -252,7 +265,7 @@ function loadPreset(presetKey) {
   state.viewer.clearProcedural();
   const res = state.viewer.applyOperations(preset.operations);
   state.viewer.frameModel();
-  const captures = state.viewer.captureMultiAngles(512);
+  const captures = state.viewer.captureMultiAngles();
   renderFilmstrip(captures);
   refreshAuditUI();
 
@@ -368,7 +381,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         includeQA: isRefinement
       });
       const skillsText = state.skillsManager.buildSkillsInstruction(skills);
-      const preCaptures = isRefinement ? state.viewer.captureMultiAngles(512) : [];
+      const preCaptures = isRefinement ? state.viewer.captureMultiAngles() : [];
       const preAudit = isRefinement ? auditScene(state.viewer.getAuditRoot()) : null;
       const beforeScore = preAudit?.score ?? state.currentAudit?.score ?? 0;
       if (isRefinement) {
@@ -415,7 +428,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         execRes = state.viewer.applyOperations(aiRes.operations);
       }
       state.viewer.frameModel();
-      const postCaptures = state.viewer.captureMultiAngles(512);
+      const postCaptures = state.viewer.captureMultiAngles();
       renderFilmstrip(postCaptures);
       refreshAuditUI();
       const changedParts = (execRes.applied || []).map((item) => item.id).filter(Boolean);
@@ -423,6 +436,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         round: roundNum,
         critique: aiRes.critique,
         reasoning: aiRes.reasoning,
+        fourViewCheck: aiRes.fourViewCheck,
         operations: aiRes.operations,
         score: state.currentAudit?.score ?? 0,
         beforeScore,
@@ -443,6 +457,14 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         aiRes.done
         && aiRes.reasoning?.trim()
         && postCaptures.length === 4
+        && isRefinement
+        && (
+          Number(aiRes.fourViewCheck?.matchScore) >= 90
+          && Number(aiRes.fourViewCheck?.matchScore) <= 100
+          && [aiRes.fourViewCheck?.frontMatch, aiRes.fourViewCheck?.threeQuarterMatch,
+            aiRes.fourViewCheck?.sideMatch, aiRes.fourViewCheck?.backMatch].every((note) => typeof note === 'string' && note.trim())
+          && Array.isArray(aiRes.fourViewCheck?.missingDetailsFixed)
+        )
         && state.currentAudit.score >= 92
         && !hasCriticalIssues
         && !hasCompletionIssues
@@ -496,7 +518,7 @@ async function handleExternal3D() {
     state.viewer.clearProcedural();
     await state.viewer.loadGLBFromUrl(glbUrl, 'ai-generated.glb');
     refreshAuditUI();
-    renderFilmstrip(state.viewer.captureMultiAngles(512));
+    renderFilmstrip(state.viewer.captureMultiAngles());
     setStatus('جاهز — GLB خارجي', 'ok');
     toast('تم استيراد المجسم من محرك 3D بنجاح!', 'ok');
   } catch (err) {
@@ -594,7 +616,7 @@ function bindEvents() {
   const handleImageFile = async (file) => {
     if (!file) return;
     try {
-      const processed = await resizeImageToBase64(file, 1024, 0.85);
+      const processed = await resizeImageToBase64(file, 1536, 0.92);
       state.referenceImage = processed;
       state.analysis = null;
       renderAnalysisCard();
@@ -635,7 +657,7 @@ function bindEvents() {
   $('btnResetCam').addEventListener('click', () => state.viewer?.frameModel());
   $('btnCapture4').addEventListener('click', () => {
     if (!state.viewer) return;
-    renderFilmstrip(state.viewer.captureMultiAngles(512));
+    renderFilmstrip(state.viewer.captureMultiAngles());
     toast('تم تحديث لقطات الزوايا الأربع.', 'ok');
   });
   $('btnToggleWire').addEventListener('click', (e) => {
@@ -686,7 +708,7 @@ function bindEvents() {
       setStatus('تحميل GLB...', 'busy');
       await state.viewer.loadGLBFromFile(f);
       refreshAuditUI();
-      renderFilmstrip(state.viewer.captureMultiAngles(512));
+      renderFilmstrip(state.viewer.captureMultiAngles());
       setStatus('جاهز — GLB محلي', 'ok');
       toast(`تم تحميل ${f.name} بنجاح!`, 'ok');
     } catch (err) {
