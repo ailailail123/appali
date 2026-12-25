@@ -75,7 +75,9 @@ export const PRESET_MODELS = {
       { op: 'add_metaball_sculpt', id: 'bush_L', pos: [-1.72, 0.48, 1.05], scale: [0.85, 0.65, 0.85], resolution: 24, blobs: [{ pos: [-0.25, 0, 0], radius: 0.46 }, { pos: [0.22, -0.05, 0.1], radius: 0.4 }, { pos: [0, 0.2, -0.1], radius: 0.42 }], color: '#22c55e', material: 'anime_toon' },
       { op: 'mirror_part', sourceId: 'bush_L', targetId: 'bush_R' },
       { op: 'add_primitive', id: 'lantern_post_L', shape: 'cylinder', pos: [-0.72, 0.48, 1.38], params: { radiusTop: 0.04, radiusBottom: 0.05, height: 0.72 }, color: '#334155', material: 'metal' },
-      { op: 'add_primitive', id: 'lantern_glow_L', shape: 'sphere', pos: [-0.72, 0.88, 1.38], params: { radius: 0.11 }, color: '#fef08a', material: 'emissive' }
+      { op: 'mirror_part', sourceId: 'lantern_post_L', targetId: 'lantern_post_R' },
+      { op: 'add_primitive', id: 'lantern_glow_L', shape: 'sphere', pos: [-0.72, 0.88, 1.38], params: { radius: 0.11 }, color: '#fef08a', material: 'emissive' },
+      { op: 'mirror_part', sourceId: 'lantern_glow_L', targetId: 'lantern_glow_R' }
     ]
   },
   anime_sword: {

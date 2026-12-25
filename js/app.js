@@ -1078,8 +1078,13 @@ async function init() {
     state.viewer.setLightingMode(state.settings.lightingMode);
     state.viewer.setRenderQuality(state.settings.renderQuality);
     bindEvents();
-    document.body.dataset.mobileView = 'input';
+    const compactScreen = window.matchMedia('(max-width: 780px)').matches;
+    document.body.dataset.mobileView = compactScreen ? 'viewport' : 'input';
+    document.querySelectorAll('[data-mobile-view]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.mobileView === (compactScreen ? 'viewport' : 'input'));
+    });
     loadPreset('anime_hero');
+    if (compactScreen) setTimeout(() => state.viewer?.handleResize(), 60);
     registerServiceWorker();
   } catch (err) {
     console.error(err);

@@ -1,0 +1,9 @@
+{
+  "name": "sculpt-studio-3d",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Arabic manual 3D sculpting studio",
+  "dependencies": {
+    "three": "0.170.0"
+  }
+}
