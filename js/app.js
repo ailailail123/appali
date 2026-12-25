@@ -8,6 +8,7 @@ import { SkillsManager } from './skillsManager.js';
 import { SculptViewer3D } from './viewer3d.js';
 import { auditScene } from './auditScene.js';
 import { PRESET_MODELS } from './presets.js';
+import { parseManualJson } from './manualJson.js';
 import {
   resizeImageToBase64,
   listAvailableModels,
@@ -88,22 +89,8 @@ function setBusy(isBusy) {
   document.querySelectorAll('[data-preset]').forEach((button) => { button.disabled = isBusy; });
 }
 
-function cleanManualJson(raw) {
-  return raw.trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim();
-}
-
 function parseManualOperations() {
-  const cleaned = cleanManualJson($('manualJsonInput').value);
-  if (!cleaned) throw new Error('مربع الأوامر فارغ. الصق أو اكتب أوامر JSON أولاً.');
-  let parsed;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch (error) {
-    throw new Error(`صياغة JSON غير صحيحة: ${error.message}. راجع الأقواس والفواصل وعلامات الاقتباس.`);
-  }
+  const parsed = parseManualJson($('manualJsonInput').value);
   const operations = Array.isArray(parsed) ? parsed : parsed?.operations;
   if (!Array.isArray(operations)) {
     throw new Error('يجب أن يكون JSON مصفوفة عمليات أو كائناً يحتوي على مصفوفة "operations".');
@@ -127,7 +114,6 @@ async function executeManualJson() {
     operations = parseManualOperations();
   } catch (error) {
     $('manualAuditReport').textContent = error.message;
-    toast(error.message, 'err');
     return;
   }
 
