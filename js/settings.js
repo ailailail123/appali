@@ -15,7 +15,11 @@ export function loadSettings() {
       maxRounds: clamp(parsed.maxRounds ?? DEFAULT_SETTINGS.maxRounds, 1, 6),
       commandMode: parsed.commandMode === 'function_calling' ? 'function_calling' : 'json',
       defaultShading: parsed.defaultShading === 'standard' ? 'standard' : 'anime',
-      autoCelOutline: parsed.autoCelOutline !== false
+      autoCelOutline: parsed.autoCelOutline !== false,
+      progressiveBuild: parsed.progressiveBuild !== false,
+      buildSpeed: ['fast', 'medium', 'detailed'].includes(parsed.buildSpeed) ? parsed.buildSpeed : 'medium',
+      lightingMode: parsed.lightingMode === 'soft' ? 'soft' : 'studio',
+      renderQuality: parsed.renderQuality === 'high' ? 'high' : 'balanced'
     };
   } catch (err) {
     console.warn('تعذر قراءة الإعدادات المحلية، تم استخدام الافتراضي:', err);

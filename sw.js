@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sculpt-studio-shell-v7';
+const CACHE_NAME = 'sculpt-studio-shell-v8';
 const APP_SHELL = [
   './',
   './index.html',

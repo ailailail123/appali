@@ -3,7 +3,7 @@
  */
 import { CATEGORY_LABELS, escapeHtml, STORAGE_KEYS } from './config.js';
 import { executeSculptOperationsStepByStep } from './sculptTools.js';
-import { loadSettings, saveSettings, clearApiKeys, hasGeminiKey } from './settings.js';
+import { loadSettings, saveSettings, hasGeminiKey } from './settings.js';
 import { SkillsManager } from './skillsManager.js';
 import { SculptViewer3D } from './viewer3d.js';
 import { auditScene } from './auditScene.js';
@@ -28,6 +28,7 @@ const state = {
   currentAudit: null,
   busy: false,
   abortController: null,
+  manualUndoSnapshot: null,
   wireframe: false,
   gridVisible: true,
   autoRotate: false
@@ -72,13 +73,247 @@ function toast(message, type = 'info') {
 
 function setBusy(isBusy) {
   state.busy = isBusy;
-  const controls = ['btnAnalyze', 'btnSculptLoop', 'btnRefineOnce', 'btnExternal3D', 'btnExportGlb'];
+  const controls = [
+    'btnAnalyze', 'btnSculptLoop', 'btnRefineOnce', 'btnExternal3D',
+    'btnExportGlb', 'btnExecuteManual', 'btnClearScene', 'glbImport', 'jsonImport'
+  ];
   controls.forEach((id) => {
     const el = $(id);
     if (el) el.disabled = isBusy;
   });
   const stopBtn = $('btnStop');
   if (stopBtn) stopBtn.hidden = !isBusy;
+  const undoBtn = $('btnUndoManual');
+  if (undoBtn) undoBtn.disabled = isBusy || !state.manualUndoSnapshot;
+  document.querySelectorAll('[data-preset]').forEach((button) => { button.disabled = isBusy; });
+}
+
+function cleanManualJson(raw) {
+  return raw.trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+}
+
+function parseManualOperations() {
+  const cleaned = cleanManualJson($('manualJsonInput').value);
+  if (!cleaned) throw new Error('مربع الأوامر فارغ. الصق أو اكتب أوامر JSON أولاً.');
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (error) {
+    throw new Error(`صياغة JSON غير صحيحة: ${error.message}. راجع الأقواس والفواصل وعلامات الاقتباس.`);
+  }
+  const operations = Array.isArray(parsed) ? parsed : parsed?.operations;
+  if (!Array.isArray(operations)) {
+    throw new Error('يجب أن يكون JSON مصفوفة عمليات أو كائناً يحتوي على مصفوفة "operations".');
+  }
+  if (!operations.length) throw new Error('قائمة العمليات فارغة؛ أضف عملية نحت واحدة على الأقل.');
+  if (operations.length > 120) throw new Error('الحد الأقصى 120 عملية في كل تنفيذ.');
+  const invalidIndex = operations.findIndex((operation) =>
+    !operation || typeof operation !== 'object' || Array.isArray(operation)
+    || typeof operation.op !== 'string' || !operation.op.trim()
+  );
+  if (invalidIndex !== -1) {
+    throw new Error(`العملية رقم ${invalidIndex + 1} غير صالحة: كل عنصر يجب أن يكون كائناً ويحتوي على حقل نصي "op".`);
+  }
+  return operations;
+}
+
+async function executeManualJson() {
+  if (state.busy || !state.viewer) return;
+  let operations;
+  try {
+    operations = parseManualOperations();
+  } catch (error) {
+    $('manualAuditReport').textContent = error.message;
+    toast(error.message, 'err');
+    return;
+  }
+
+  discardManualUndo();
+  state.manualUndoSnapshot = {
+    scene: state.viewer.snapshotSceneState(),
+    rounds: state.rounds.slice(),
+    activeRoundIndex: state.activeRoundIndex,
+    analysis: state.analysis
+  };
+  $('btnUndoManual').disabled = false;
+  const buildMode = $('manualBuildMode').value;
+  if (buildMode === 'replace') {
+    state.viewer.clearProcedural();
+    state.viewer.clearImported();
+    state.rounds = [];
+    state.activeRoundIndex = -1;
+  }
+
+  const stepDelays = { fast: 0, medium: 45, detailed: 160 };
+  const progressive = $('manualProgressiveBuild').checked;
+  state.abortController = new AbortController();
+  setBusy(true);
+  setStatus('بدء النحت اليدوي...', 'busy');
+  try {
+    let result;
+    if (progressive) {
+      result = await executeSculptOperationsStepByStep(state.viewer.modelRoot, operations, {
+        shadingMode: state.viewer.shadingMode,
+        showOutlines: state.viewer.showOutlines,
+        signal: state.abortController.signal,
+        stepDelayMs: stepDelays[$('manualBuildSpeed').value] ?? stepDelays.medium,
+        onStep: ({ index, total, operation }) => {
+          const partName = operation.id || operation.targetId || operation.sourceId || operation.op;
+          setStatus(`نحت: ${partName}`, 'busy');
+          setProgress((index / total) * 100, `الخطوة ${index}/${total} — ${partName} (${operation.op})`);
+          if (index % 5 === 0 || index === total) refreshAuditUI();
+        }
+      });
+    } else {
+      setProgress(85, `تنفيذ ${operations.length} عملية نحت مباشرة...`);
+      result = state.viewer.applyOperations(operations);
+    }
+    state.viewer.frameModel();
+    const captures = state.viewer.captureMultiAngles();
+    renderFilmstrip(captures);
+    refreshAuditUI();
+    if (!result.applied.length && !result.errors.length) {
+      throw new Error('لم تُطبّق أي عملية. تحقق من أنواع الأوامر ومعرّفات الأجزاء.');
+    }
+    if (result.applied.length) {
+      state.rounds.push({
+        round: state.rounds.length + 1,
+        critique: `تنفيذ يدوي لـ ${result.applied.length} عملية نحت.`,
+        operations,
+        score: state.currentAudit?.score ?? 0,
+        changedParts: result.applied.map((item) => item.id).filter(Boolean),
+        report: state.currentAudit,
+        captures,
+        timestamp: Date.now()
+      });
+      state.activeRoundIndex = state.rounds.length - 1;
+      renderRoundsHistory();
+    }
+    setStatus(`اكتمل النحت (${result.applied.length} عملية)`, result.errors.length ? 'err' : 'ok');
+    setProgress(100, `تم تنفيذ ${result.applied.length} عملية${result.errors.length ? ` مع ${result.errors.length} ملاحظة` : ''}.`);
+    if (result.errors.length) {
+      $('manualAuditReport').textContent = `اكتمل التنفيذ مع ملاحظات:\n${result.errors.join('\n')}`;
+      toast(`اكتمل النحت مع ${result.errors.length} ملاحظة؛ راجع التقرير.`, 'warn');
+    } else {
+      toast(`تم تنفيذ ${result.applied.length} عملية نحت بنجاح.`, 'ok');
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      setStatus('تم إيقاف التنفيذ', 'ready');
+      toast('تم إيقاف النحت. استخدم التراجع لاستعادة الحالة السابقة.', 'info');
+    } else {
+      console.error('تعذر تنفيذ أوامر النحت اليدوي:', error);
+      setStatus('تعذر تنفيذ الأوامر', 'err');
+      toast(error.message, 'err');
+    }
+  } finally {
+    setBusy(false);
+    setTimeout(() => setProgress(null), 1200);
+  }
+}
+
+function undoManualExecution() {
+  if (!state.manualUndoSnapshot || !state.viewer || state.busy) return;
+  state.viewer.restoreSceneState(state.manualUndoSnapshot.scene);
+  state.viewer.disposeSceneSnapshot(state.manualUndoSnapshot.scene);
+  state.rounds = state.manualUndoSnapshot.rounds;
+  state.activeRoundIndex = state.manualUndoSnapshot.activeRoundIndex;
+  state.analysis = state.manualUndoSnapshot.analysis;
+  state.manualUndoSnapshot = null;
+  $('btnUndoManual').disabled = true;
+  state.viewer.frameModel();
+  refreshAuditUI();
+  renderFilmstrip(state.viewer.captureMultiAngles());
+  renderRoundsHistory();
+  $('manualAuditReport').textContent = 'تمت استعادة الحالة السابقة. أعد تشغيل الفحص لتحديث التقرير.';
+  setStatus('تم التراجع عن آخر تنفيذ', 'ok');
+  toast('تمت استعادة حالة المجسم السابقة.', 'ok');
+}
+
+function discardManualUndo() {
+  if (state.manualUndoSnapshot && state.viewer) {
+    state.viewer.disposeSceneSnapshot(state.manualUndoSnapshot.scene);
+  }
+  state.manualUndoSnapshot = null;
+  if ($('btnUndoManual')) $('btnUndoManual').disabled = true;
+}
+
+async function shareOrDownloadViews() {
+  if (!state.viewer) return;
+  try {
+    const captures = state.viewer.captureMultiAngles();
+    const contactSheet = captures.contactSheet;
+    if (!contactSheet?.dataUrl) throw new Error('تعذر إنشاء صورة الزوايا الأربع.');
+    renderFilmstrip(captures);
+    const download = () => {
+      const link = document.createElement('a');
+      link.href = contactSheet.dataUrl;
+      link.download = 'sculpt-views-2x2.jpg';
+      link.click();
+    };
+    if (navigator.share && navigator.canShare) {
+      try {
+        const blob = await (await fetch(contactSheet.dataUrl)).blob();
+        const file = new File([blob], 'sculpt-views-2x2.jpg', { type: 'image/jpeg' });
+        if (!navigator.canShare({ files: [file] })) {
+          download();
+          toast('تم تنزيل لقطة الزوايا الأربع بدقة 1024×1024.', 'ok');
+          return;
+        }
+        await navigator.share({ title: 'لقطات زوايا المجسم', files: [file] });
+        toast('تمت مشاركة لقطة الزوايا الأربع.', 'ok');
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+        download();
+        toast('تعذرت المشاركة؛ تم تنزيل لقطة الزوايا الأربع.', 'warn');
+      }
+    } else {
+      download();
+      toast('تم تنزيل لقطة الزوايا الأربع بدقة 1024×1024.', 'ok');
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    toast(`تعذر حفظ أو مشاركة اللقطة: ${error.message}`, 'err');
+  }
+}
+
+async function auditAndCopyReport() {
+  const report = auditScene(state.viewer?.getAuditRoot());
+  const issueLabels = {
+    PART_OVERLAP: 'تداخل أجزاء',
+    FLOATING_PARTS: 'أجزاء طائرة',
+    MISSING_MIRROR: 'تناظر مكسور',
+    ASYMMETRIC_PAIR: 'تناظر مكسور',
+    LOW_DETAIL: 'قلة تفاصيل'
+  };
+  const highlights = [...new Set(report.issues.map((issue) => issueLabels[issue.code]).filter(Boolean))];
+  const ids = report.parts.map((part) => part.id);
+  const text = [
+    `تقرير فحص المجسم — النتيجة: ${report.score}/100`,
+    `عدد الأجزاء: ${report.partCount} | عدد المثلثات: ${report.triangleCount}`,
+    `أبرز المشاكل: ${highlights.length ? highlights.join('، ') : 'لا توجد مشاكل من الفئات المطلوبة.'}`,
+    '',
+    'الأجزاء (IDs):',
+    ids.length ? ids.join(', ') : '(لا توجد أجزاء)',
+    '',
+    'التفاصيل:',
+    report.summaryText
+  ].join('\n');
+  $('manualAuditReport').textContent = text;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('تم فحص المجسم ونسخ التقرير إلى الحافظة.', 'ok');
+  } catch (_error) {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents($('manualAuditReport'));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    toast('ظهر التقرير. تعذر النسخ المباشر؛ حدّد النص وانسخه يدوياً.', 'warn');
+  }
 }
 
 function refreshAuditUI() {
@@ -116,7 +351,7 @@ function renderFilmstrip(captures = []) {
   const strip = $('angleFilmstrip');
   if (!strip) return;
   if (!captures.length) {
-    strip.innerHTML = '<div class="filmstrip-empty">تظهر هنا لقطات الـ 4 زوايا التي يفحصها Gemini تلقائياً بعد كل جولة.</div>';
+    strip.innerHTML = '<div class="filmstrip-empty">تظهر هنا لقطات الزوايا الأربع للمجسم الحالي.</div>';
     return;
   }
   strip.innerHTML = captures.map((c) => `<figure class="shot-card">
@@ -179,6 +414,7 @@ function renderRoundsHistory() {
 function restoreRound(idx) {
   const target = state.rounds[idx];
   if (!target || !state.viewer) return;
+  discardManualUndo();
   state.viewer.clearProcedural();
   const cumulative = [];
   for (let i = 0; i <= idx; i++) cumulative.push(...(state.rounds[i].operations || []));
@@ -271,6 +507,7 @@ function renderAnalysisCard() {
 function loadPreset(presetKey) {
   const preset = PRESET_MODELS[presetKey];
   if (!preset || !state.viewer) return;
+  discardManualUndo();
   state.viewer.clearImported();
   state.viewer.clearProcedural();
   const res = state.viewer.applyOperations(preset.operations);
@@ -625,62 +862,39 @@ function closeModal(id) {
 function populateSettingsForm() {
   const s = loadSettings();
   state.settings = s;
-  $('setGeminiKey').value = s.geminiApiKey;
-  const modelSelect = $('setGeminiModel');
-  modelSelect.querySelector('option[data-saved-model]')?.remove();
-  if (![...modelSelect.options].some((option) => option.value === s.geminiModel)) {
-    const savedModelOption = new Option(s.geminiModel, s.geminiModel);
-    savedModelOption.dataset.savedModel = 'true';
-    modelSelect.add(savedModelOption);
-  }
-  modelSelect.value = s.geminiModel;
-  $('setCommandMode').value = s.commandMode;
-  $('setMaxRounds').value = String(s.maxRounds);
+  $('setBuildSpeed').value = s.buildSpeed;
+  $('setProgressiveBuild').checked = s.progressiveBuild;
   $('setShading').value = s.defaultShading;
   $('setOutline').checked = s.autoCelOutline;
-  $('set3DProvider').value = s.imageTo3DProvider;
-  $('set3DUrl').value = s.imageTo3DApiUrl;
-  $('set3DKey').value = s.imageTo3DApiKey;
+  $('setLighting').value = s.lightingMode;
+  $('setRenderQuality').value = s.renderQuality;
 }
 
 function bindEvents() {
-  const fileInput = $('imageUpload');
-  const dropZone = $('uploadDropZone');
-  const handleImageFile = async (file) => {
-    if (!file) return;
+  $('btnExecuteManual').addEventListener('click', executeManualJson);
+  $('btnUndoManual').addEventListener('click', undoManualExecution);
+  $('btnClearManual').addEventListener('click', () => {
+    $('manualJsonInput').value = '';
+    $('manualAuditReport').textContent = 'تم مسح مربع الأوامر.';
+    $('manualJsonInput').focus();
+  });
+  $('btnPasteManual').addEventListener('click', async () => {
     try {
-      const processed = await resizeImageToBase64(file, 1536, 0.92);
-      state.referenceImage = processed;
-      state.analysis = null;
-      renderAnalysisCard();
-      $('previewImg').src = processed.dataUrl;
-      $('previewWrap').hidden = false;
-      $('dropPlaceholder').hidden = true;
-      toast('تم تجهيز الصورة المرجعية بنجاح.', 'ok');
-    } catch (err) {
-      toast(err.message, 'err');
+      if (!navigator.clipboard?.readText) throw new Error('clipboard-unavailable');
+      const text = await navigator.clipboard.readText();
+      $('manualJsonInput').value = text;
+      $('manualJsonInput').focus();
+      toast('تم لصق النص من الحافظة.', 'ok');
+    } catch (_error) {
+      $('manualJsonInput').focus();
+      toast('لم يسمح Safari بقراءة الحافظة مباشرة. اضغط مطولاً داخل مربع الأوامر واختر «لصق».', 'warn');
     }
-  };
-
-  fileInput.addEventListener('change', (e) => handleImageFile(e.target.files?.[0]));
-  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
-  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-  dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('dragover');
-    handleImageFile(e.dataTransfer?.files?.[0]);
   });
-  $('btnClearImage').addEventListener('click', () => {
-    state.referenceImage = null;
-    fileInput.value = '';
-    $('previewWrap').hidden = true;
-    $('dropPlaceholder').hidden = false;
-  });
+  $('btnShareViews').addEventListener('click', shareOrDownloadViews);
+  $('btnAuditCopy').addEventListener('click', auditAndCopyReport);
+  $('manualProgressiveBuild').checked = state.settings.progressiveBuild;
+  $('manualBuildSpeed').value = state.settings.buildSpeed;
 
-  $('btnAnalyze').addEventListener('click', handleAnalyze);
-  $('btnSculptLoop').addEventListener('click', () => runSculptSession({ onlySingleRefine: false }));
-  $('btnRefineOnce').addEventListener('click', () => runSculptSession({ onlySingleRefine: true }));
-  $('btnExternal3D').addEventListener('click', handleExternal3D);
   $('btnStop').addEventListener('click', () => state.abortController?.abort());
 
   document.querySelectorAll('[data-preset]').forEach((btn) => {
@@ -715,6 +929,7 @@ function bindEvents() {
     toast(next === 'anime' ? 'وضع تظليل الأنمي (Cel-Shading)' : 'وضع التظليل القياسي (PBR)', 'info');
   });
   $('btnClearScene').addEventListener('click', () => {
+    discardManualUndo();
     state.viewer.clearProcedural();
     state.viewer.clearImported();
     state.rounds = [];
@@ -738,6 +953,7 @@ function bindEvents() {
     const f = e.target.files?.[0];
     if (!f) return;
     try {
+      discardManualUndo();
       setStatus('تحميل GLB...', 'busy');
       await state.viewer.loadGLBFromFile(f);
       refreshAuditUI();
@@ -812,68 +1028,22 @@ function bindEvents() {
     populateSettingsForm();
     openModal('settingsModal');
   });
-  $('btnToggleKeyVis').addEventListener('click', () => {
-    const input = $('setGeminiKey');
-    const isHidden = input.type === 'password';
-    input.type = isHidden ? 'text' : 'password';
-    $('btnToggleKeyVis').textContent = isHidden ? 'إخفاء' : 'إظهار';
-  });
-  $('btnFetchModels').addEventListener('click', async () => {
-    const key = $('setGeminiKey').value.trim();
-    const info = $('modelFetchInfo');
-    const modelSelect = $('setGeminiModel');
-    const savedModel = loadSettings().geminiModel;
-    info.textContent = 'جاري جلب الموديلات المتاحة...';
-    try {
-      const models = await listAvailableModels(key);
-      if (!models.length) {
-        info.textContent = 'لم يتم العثور على موديلات Gemini تدعم generateContent.';
-        return;
-      }
-      modelSelect.replaceChildren(...models.map((model) => new Option(model.id, model.id)));
-      const selectedModel = models.some((model) => model.id === savedModel) ? savedModel : models[0].id;
-      modelSelect.value = selectedModel;
-      info.textContent = `تم العثور على ${models.length} موديل. الموديل المختار: ${selectedModel}`;
-      toast(`تم تحديث قائمة الموديلات (${models.length}).`, 'ok');
-    } catch (err) {
-      info.textContent = err.message;
-      toast(err.message, 'err');
-    }
-  });
-  $('btnTestKey').addEventListener('click', async () => {
-    const key = $('setGeminiKey').value.trim();
-    const model = $('setGeminiModel').value.trim() || 'gemini-2.5-flash';
-    try {
-      setStatus('اختبار الاتصال...', 'busy');
-      const reply = await testGeminiConnection(key, model);
-      setStatus('المفتاح شغال!', 'ok');
-      toast(`الاتصال ناجح — رد Gemini: ${reply}`, 'ok');
-    } catch (err) {
-      setStatus('فشل الاختبار', 'err');
-      toast(err.message, 'err');
-    }
-  });
   $('btnSaveSettings').addEventListener('click', () => {
     state.settings = saveSettings({
-      geminiApiKey: $('setGeminiKey').value.trim(),
-      geminiModel: $('setGeminiModel').value.trim(),
-      commandMode: $('setCommandMode').value,
-      maxRounds: Number($('setMaxRounds').value),
+      buildSpeed: $('setBuildSpeed').value,
+      progressiveBuild: $('setProgressiveBuild').checked,
       defaultShading: $('setShading').value,
       autoCelOutline: $('setOutline').checked,
-      imageTo3DProvider: $('set3DProvider').value,
-      imageTo3DApiUrl: $('set3DUrl').value.trim(),
-      imageTo3DApiKey: $('set3DKey').value.trim()
+      lightingMode: $('setLighting').value,
+      renderQuality: $('setRenderQuality').value
     });
     state.viewer?.setShading(state.settings.defaultShading, state.settings.autoCelOutline);
+    state.viewer?.setLightingMode(state.settings.lightingMode);
+    state.viewer?.setRenderQuality(state.settings.renderQuality);
+    $('manualProgressiveBuild').checked = state.settings.progressiveBuild;
+    $('manualBuildSpeed').value = state.settings.buildSpeed;
     closeModal('settingsModal');
-    toast('تم حفظ الإعدادات محلياً في المتصفح فقط.', 'ok');
-  });
-  $('btnClearKeys').addEventListener('click', () => {
-    state.settings = clearApiKeys();
-    $('setGeminiKey').value = '';
-    $('set3DKey').value = '';
-    toast('تم مسح جميع المفاتيح من المتصفح.', 'info');
+    toast('تم حفظ إعدادات النحت والعرض محلياً.', 'ok');
   });
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
@@ -919,8 +1089,10 @@ async function init() {
     const container = $('viewportBox');
     state.viewer = new SculptViewer3D(canvas, container);
     state.viewer.setShading(state.settings.defaultShading, state.settings.autoCelOutline);
+    state.viewer.setLightingMode(state.settings.lightingMode);
+    state.viewer.setRenderQuality(state.settings.renderQuality);
     bindEvents();
-    document.body.dataset.mobileView = 'viewport';
+    document.body.dataset.mobileView = 'input';
     loadPreset('anime_hero');
     registerServiceWorker();
   } catch (err) {
