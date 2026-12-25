@@ -8,6 +8,96 @@ import { SCULPT_SYSTEM_CONTRACT } from './config.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
+const SCULPT_VECTOR_SCHEMA = {
+  type: 'ARRAY',
+  items: { type: 'NUMBER' },
+  minItems: 3,
+  maxItems: 3
+};
+const SCULPT_POINT_LIST_SCHEMA = {
+  type: 'ARRAY',
+  items: { type: 'ARRAY', items: { type: 'NUMBER' } }
+};
+const SCULPT_OPERATION_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    op: {
+      type: 'STRING',
+      enum: ['clear_scene', 'add_primitive', 'add_curve_tube', 'add_lathe', 'add_extrude',
+        'add_metaball_sculpt', 'add_anime_face_decal', 'update_part', 'delete_part', 'mirror_part']
+    },
+    id: { type: 'STRING' },
+    parent: { type: 'STRING' },
+    sourceId: { type: 'STRING' },
+    targetId: { type: 'STRING' },
+    shape: {
+      type: 'STRING',
+      enum: ['box', 'rounded_box', 'sphere', 'ellipsoid', 'cylinder', 'cone', 'torus', 'capsule',
+        'pyramid', 'gable_roof', 'arch']
+    },
+    pos: SCULPT_VECTOR_SCHEMA,
+    rot: SCULPT_VECTOR_SCHEMA,
+    scale: SCULPT_VECTOR_SCHEMA,
+    color: { type: 'STRING' },
+    material: {
+      type: 'STRING',
+      enum: ['anime_toon', 'anime_skin', 'anime_hair', 'matte', 'wood', 'stone', 'metal', 'glass', 'emissive']
+    },
+    params: {
+      type: 'OBJECT',
+      properties: {
+        radiusTop: { type: 'NUMBER' },
+        radiusBottom: { type: 'NUMBER' },
+        height: { type: 'NUMBER' },
+        radius: { type: 'NUMBER' },
+        tube: { type: 'NUMBER' },
+        width: { type: 'NUMBER' },
+        depth: { type: 'NUMBER' },
+        bevel: { type: 'NUMBER' },
+        archWidth: { type: 'NUMBER' },
+        archHeight: { type: 'NUMBER' },
+        roofWidth: { type: 'NUMBER' },
+        roofHeight: { type: 'NUMBER' },
+        roofDepth: { type: 'NUMBER' },
+        thickness: { type: 'NUMBER' }
+      }
+    },
+    points: SCULPT_POINT_LIST_SCHEMA,
+    radiusStart: { type: 'NUMBER' },
+    radiusEnd: { type: 'NUMBER' },
+    flatRatio: { type: 'NUMBER' },
+    segments: { type: 'INTEGER' },
+    radialSegments: { type: 'INTEGER' },
+    profile: SCULPT_POINT_LIST_SCHEMA,
+    outline: SCULPT_POINT_LIST_SCHEMA,
+    depth: { type: 'NUMBER' },
+    bevel: { type: 'NUMBER' },
+    resolution: { type: 'INTEGER' },
+    isolation: { type: 'NUMBER' },
+    subtract: { type: 'NUMBER' },
+    blobs: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          pos: SCULPT_VECTOR_SCHEMA,
+          radius: { type: 'NUMBER' },
+          weight: { type: 'NUMBER' }
+        },
+        required: ['pos']
+      }
+    },
+    irisColor: { type: 'STRING' },
+    hairColor: { type: 'STRING' },
+    skinTone: { type: 'STRING' },
+    expression: { type: 'STRING', enum: ['smile', 'calm', 'confident', 'surprised', 'cat'] },
+    spanH: { type: 'NUMBER' },
+    spanV: { type: 'NUMBER' },
+    radius: { type: 'NUMBER' }
+  },
+  required: ['op']
+};
+
 export async function resizeImageToBase64(file, maxDim = 1536, quality = 0.92) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -174,7 +264,7 @@ export async function analyzeReferenceImage({ apiKey, model, imageBase64, mimeTy
     text: `حلّل هذا المرجع لبناء مجسم 3D في موقعنا.
 وصف المستخدم: ${userPrompt || '(بدون وصف إضافي)'}
 أدرج جميع التفاصيل المرئية في visibleDetails، وكل جزء مخفي أو غير واضح أو مقطوع وكيفية إكماله سياقياً في inferredMissingParts.
-معرّفات المهارات المتاحة: anime-character, hair-curves, architecture, weapons-props, refinement-qa.
+معرّفات المهارات المتاحة: anime-character, hair-curves, architecture, weapons-props, refinement-qa, efficient-sculpting, multi-view-qa.
 أرجع JSON يطابق المخطط بدقة.`
   });
 
@@ -246,7 +336,7 @@ ${SCULPT_SYSTEM_CONTRACT}
 ${skillsText}
 
 قواعد صارمة:
-- إذا كانت الجولة 1: ابدأ بـ { "op": "clear_scene" } وابنِ مجسماً غنياً جداً بالتفاصيل الدقيقة ومطابقاً للمرجع، لا تكتفِ بأشكال بدائية عامة. استخدم 45–90 عملية على الأقل للأجسام والشخصيات المعقدة، ويمكن زيادة العدد حتى 120، مع إبقاء المجسم مرتبطاً بالأرض Y = 0.
+- إذا كانت الجولة 1: ابدأ بـ { "op": "clear_scene" } وابنِ مجسماً غنياً بالتفاصيل الدقيقة ومطابقاً للمرجع. استخدم 30–55 عملية واضحة ومختلفة للأجسام والشخصيات المعقدة، ولا تتجاوز 70 إلا لضرورة بصرية حقيقية؛ فضّل الأشكال المركبة والتناظر على أجزاء مكررة، مع إبقاء المجسم مرتبطاً بالأرض Y = 0.
 - طابق كل تفصيل ظاهر في الصورة المرجعية: تسريحة الشعر وخصلاته المتفرقة، لون العينين، الياقة، الأزرار، الحزام، الحذاء، الإكسسوارات، الحواف، النقوش، الألوان والنسب. مثّل التفاصيل الصغيرة بأجزاء منفصلة مسماة وهندسة مناسبة ولا تتجاهلها لصالح شكل عام.
 - الصورة الأصلية أولاً: الصورة المرجعية الأصلية هي المرجع الأعلى المطلق (Ground Truth). إذا تعارضت أو بهتت لقطات الزوايا الأربع، فلا تتنازل عن أي تفصيل موجود في الصورة الأصلية؛ انسخ كل تفصيل ولون ونسبة وشكل من الصورة الأصلية بدقة هندسية إلى جميع الجهات الأربع.
 - الإكمال المنطقي إلزامي: أكمل هندسياً كل عنصر يظهر جزئياً أو ينقطع في الصورة (مثل درج مقطوع، حائط بلا ظهر، سقف غير مكتمل، شعر خلفي مخفي، يد أو حافة مقطوعة) بشكل متكامل ومنطقي يناسب أسلوب الصورة وأبعاد المجسم؛ لا تترك أي جزء ناقصاً أو معلقاً أو بلا خلفية.
@@ -382,7 +472,7 @@ ${fourViewOutput}
             critique: { type: 'STRING' },
             reasoning: { type: 'STRING' },
             done: { type: 'BOOLEAN' },
-            operations: { type: 'ARRAY', items: { type: 'OBJECT' } },
+            operations: { type: 'ARRAY', items: SCULPT_OPERATION_SCHEMA },
             ...(isRefinement ? {
               fourViewCheck: SCULPT_FUNCTION_DECLARATION.parameters.properties.fourViewCheck
             } : {})

@@ -125,6 +125,16 @@ function renderFilmstrip(captures = []) {
       </figure>`).join('');
 }
 
+function hasValidFourViewCheck(check) {
+  const score = Number(check?.matchScore);
+  return Number.isFinite(score)
+    && score >= 90
+    && score <= 100
+    && [check.frontMatch, check.threeQuarterMatch, check.sideMatch, check.backMatch]
+      .every((note) => typeof note === 'string' && note.trim())
+    && Array.isArray(check.missingDetailsFixed);
+}
+
 function renderRoundsHistory() {
   const el = $('roundsList');
   if (!el) return;
@@ -341,9 +351,11 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
   }
   state.abortController = new AbortController();
   setBusy(true);
+  let sculptStage = 'البدء';
   try {
     const maxRounds = onlySingleRefine ? 1 : state.settings.maxRounds;
     if (!onlySingleRefine && !state.analysis) {
+      sculptStage = 'تحليل الصورة أو الوصف';
       setStatus('تحليل أولي...', 'busy');
       setProgress(10, 'المرحلة 1: تحليل المرجع واختيار المهارات المناسبة...');
       state.analysis = await analyzeReferenceImage({
@@ -365,6 +377,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
       state.viewer.clearImported();
     }
 
+    let previousCaptures = [];
     for (let i = 0; i < maxRounds; i++) {
       const roundNum = onlySingleRefine ? startRound : i + 1;
       const isRefinement = roundNum > 1;
@@ -381,7 +394,9 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         includeQA: isRefinement
       });
       const skillsText = state.skillsManager.buildSkillsInstruction(skills);
-      const preCaptures = isRefinement ? state.viewer.captureMultiAngles() : [];
+      const preCaptures = isRefinement
+        ? (previousCaptures.length ? previousCaptures : state.viewer.captureMultiAngles())
+        : [];
       const preAudit = isRefinement ? auditScene(state.viewer.getAuditRoot()) : null;
       const beforeScore = preAudit?.score ?? state.currentAudit?.score ?? 0;
       if (isRefinement) {
@@ -389,6 +404,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
       } else {
         setProgress(pctBase + 4, `Gemini يخطط لبناء الجولة ${roundNum} بتفاصيل مطابقة للمرجع...`);
       }
+      sculptStage = `طلب أوامر الجولة ${roundNum} من Gemini`;
       const aiRes = await runSculptRound({
         apiKey: state.settings.geminiApiKey,
         model: state.settings.geminiModel,
@@ -404,31 +420,53 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         signal: state.abortController.signal
       });
 
+      const operations = Array.isArray(aiRes.operations) ? aiRes.operations : [];
+      const hasOperations = operations.some((operation) =>
+        operation && typeof operation === 'object' && typeof operation.op === 'string' && operation.op.trim()
+      );
+      const preAuditHasBlockers = preAudit?.issues.some((issue) =>
+        issue.severity === 'critical'
+        || ['PART_OVERLAP', 'FLOATING_PARTS', 'SCENE_FLOATING', 'SCENE_SUNKEN'].includes(issue.code)
+      );
+      const canFinishWithoutChanges = isRefinement
+        && aiRes.done
+        && hasValidFourViewCheck(aiRes.fourViewCheck)
+        && beforeScore >= 92
+        && !preAuditHasBlockers;
+      if (!hasOperations && !canFinishWithoutChanges) {
+        throw new Error(`Gemini لم يُرجع أوامر نحت قابلة للتطبيق في الجولة ${roundNum}. أعد المحاولة أو جرّب موديل Gemini آخر.`);
+      }
+
+      sculptStage = `تطبيق أوامر الجولة ${roundNum}`;
       let execRes;
       if ($('toggleStepBuild').checked) {
         execRes = await executeSculptOperationsStepByStep(
           state.viewer.modelRoot,
-          aiRes.operations,
+          operations,
           {
             shadingMode: state.viewer.shadingMode,
             showOutlines: state.viewer.showOutlines,
             signal: state.abortController.signal,
-            stepDelayMs: 110,
+            stepDelayMs: 16,
             onStep: ({ index, total, operation }) => {
               const partName = operation?.id || operation?.targetId || operation?.op || 'جزء';
               const operationType = operation?.op || 'تعديل';
               const stepProgress = pctBase + 8 + (total ? (index / total) * Math.max(12, 68 / maxRounds) : 0);
               setStatus(`جولة ${roundNum}: ${partName}`, 'busy');
               setProgress(stepProgress, `بناء خطوة ${index}/${total}: ${partName} (${operationType}) — فحص هندسي مباشر`);
-              refreshAuditUI();
+              if (index % 8 === 0 || index === total) refreshAuditUI();
             }
           }
         );
       } else {
-        execRes = state.viewer.applyOperations(aiRes.operations);
+        execRes = state.viewer.applyOperations(operations);
+      }
+      if (!execRes.applied.length && !canFinishWithoutChanges) {
+        throw new Error(execRes.errors[0] || `لم ينتج عن الجولة ${roundNum} أي جزء قابل للتطبيق.`);
       }
       state.viewer.frameModel();
       const postCaptures = state.viewer.captureMultiAngles();
+      previousCaptures = postCaptures;
       renderFilmstrip(postCaptures);
       refreshAuditUI();
       const changedParts = (execRes.applied || []).map((item) => item.id).filter(Boolean);
@@ -458,13 +496,7 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         && aiRes.reasoning?.trim()
         && postCaptures.length === 4
         && isRefinement
-        && (
-          Number(aiRes.fourViewCheck?.matchScore) >= 90
-          && Number(aiRes.fourViewCheck?.matchScore) <= 100
-          && [aiRes.fourViewCheck?.frontMatch, aiRes.fourViewCheck?.threeQuarterMatch,
-            aiRes.fourViewCheck?.sideMatch, aiRes.fourViewCheck?.backMatch].every((note) => typeof note === 'string' && note.trim())
-          && Array.isArray(aiRes.fourViewCheck?.missingDetailsFixed)
-        )
+        && hasValidFourViewCheck(aiRes.fourViewCheck)
         && state.currentAudit.score >= 92
         && !hasCriticalIssues
         && !hasCompletionIssues
@@ -484,8 +516,9 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
       setStatus('تم الإيقاف', 'ready');
       toast('تم إيقاف جلسة النحت مع الحفاظ على آخر جولة مكتملة.', 'info');
     } else {
+      console.error(`فشل النحت في مرحلة ${sculptStage}:`, err);
       setStatus('خطأ أثناء النحت', 'err');
-      toast(err.message, 'err');
+      toast(`تعذّر ${sculptStage}: ${err.message}`, 'err');
     }
   } finally {
     setBusy(false);
