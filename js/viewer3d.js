@@ -1,10 +1,10 @@
 /**
  * عارض Three.js تفاعلي متوافق مع الأجهزة اللمسية واستيراد/تصدير GLB.
  */
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import * as THREE from '../vendor/three/build/three.module.js';
+import { OrbitControls } from '../vendor/three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFExporter } from '../vendor/three/examples/jsm/exporters/GLTFExporter.js';
 import { executeSculptOperations, clearGroup, updateSceneShading } from './sculptTools.js';
 
 function cloneSnapshotMaterial(material) {

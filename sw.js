@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sculpt-studio-shell-v9';
+const CACHE_NAME = 'sculpt-studio-shell-v11';
 const APP_SHELL = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const APP_SHELL = [
   './vendor/three/examples/jsm/loaders/GLTFLoader.js',
   './vendor/three/examples/jsm/exporters/GLTFExporter.js',
   './vendor/three/examples/jsm/objects/MarchingCubes.js',
+  './vendor/three/examples/jsm/utils/BufferGeometryUtils.js',
   './skills/anime-character.md',
   './skills/hair-curves.md',
   './skills/architecture.md',

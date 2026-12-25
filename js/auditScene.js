@@ -2,7 +2,7 @@
  * محرك الفحص الهندسي التلقائي (Auto-Audit Engine) المستوحى من أنظمة QA ثلاثية الأبعاد.
  * يقيس التصادمات البسيطة، الأجزاء الطائرة، التناظر L/R، الأبعاد، وعدد المثلثات قبل كل جولة مراجعة.
  */
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/build/three.module.js';
 
 const GROUND_EPS = 0.09;
 const CONTACT_EPS = 0.14;

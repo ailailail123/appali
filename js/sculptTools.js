@@ -1,8 +1,8 @@
 /**
  * أدوات النحت الإجرائي وخامات Cel-Shading وتنفيذ أوامر المجسمات.
  */
-import * as THREE from 'three';
-import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
+import * as THREE from '../vendor/three/build/three.module.js';
+import { MarchingCubes } from '../vendor/three/examples/jsm/objects/MarchingCubes.js';
 import { clamp, sanitizeHex, sanitizeVec3, sanitizeId, degToRad, MATERIAL_PRESETS } from './config.js';
 
 let toonGradient;

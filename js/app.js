@@ -89,6 +89,15 @@ function setBusy(isBusy) {
   document.querySelectorAll('[data-preset]').forEach((button) => { button.disabled = isBusy; });
 }
 
+function showMobileViewport() {
+  if (!window.matchMedia('(max-width: 780px)').matches) return;
+  document.body.dataset.mobileView = 'viewport';
+  document.querySelectorAll('[data-mobile-view]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.mobileView === 'viewport');
+  });
+  requestAnimationFrame(() => state.viewer?.handleResize());
+}
+
 function parseManualOperations() {
   const parsed = parseManualJson($('manualJsonInput').value);
   const operations = Array.isArray(parsed) ? parsed : parsed?.operations;
@@ -114,9 +123,12 @@ async function executeManualJson() {
     operations = parseManualOperations();
   } catch (error) {
     $('manualAuditReport').textContent = error.message;
+    setStatus('أوامر JSON غير صالحة', 'err');
+    toast(error.message, 'err');
     return;
   }
 
+  showMobileViewport();
   discardManualUndo();
   state.manualUndoSnapshot = {
     scene: state.viewer.snapshotSceneState(),
@@ -138,6 +150,7 @@ async function executeManualJson() {
   state.abortController = new AbortController();
   setBusy(true);
   setStatus('بدء النحت اليدوي...', 'busy');
+  let rollbackFailedBuild = false;
   try {
     let result;
     if (progressive) {
@@ -150,7 +163,10 @@ async function executeManualJson() {
           const partName = operation.id || operation.targetId || operation.sourceId || operation.op;
           setStatus(`نحت: ${partName}`, 'busy');
           setProgress((index / total) * 100, `الخطوة ${index}/${total} — ${partName} (${operation.op})`);
-          if (index % 5 === 0 || index === total) refreshAuditUI();
+          if (index === 1 || index % 5 === 0 || index === total) {
+            state.viewer.frameModel();
+            refreshAuditUI();
+          }
         }
       });
     } else {
@@ -161,8 +177,11 @@ async function executeManualJson() {
     const captures = state.viewer.captureMultiAngles();
     renderFilmstrip(captures);
     refreshAuditUI();
-    if (!result.applied.length && !result.errors.length) {
-      throw new Error('لم تُطبّق أي عملية. تحقق من أنواع الأوامر ومعرّفات الأجزاء.');
+    if ((!result.applied.length && !result.errors.length)
+      || (!state.currentAudit.partCount && result.errors.length)) {
+      rollbackFailedBuild = true;
+      const details = result.errors.length ? `\n${result.errors.join('\n')}` : '';
+      throw new Error(`لم يُنشأ أي جزء ظاهر. تحقق من أنواع الأوامر ومعرّفات الأجزاء.${details}`);
     }
     if (result.applied.length) {
       state.rounds.push({
@@ -192,7 +211,11 @@ async function executeManualJson() {
       toast('تم إيقاف النحت. استخدم التراجع لاستعادة الحالة السابقة.', 'info');
     } else {
       console.error('تعذر تنفيذ أوامر النحت اليدوي:', error);
+      if (rollbackFailedBuild && state.manualUndoSnapshot) {
+        restoreManualSnapshot();
+      }
       setStatus('تعذر تنفيذ الأوامر', 'err');
+      $('manualAuditReport').textContent = `تعذر بناء المجسم:\n${error.message}`;
       toast(error.message, 'err');
     }
   } finally {
@@ -201,8 +224,8 @@ async function executeManualJson() {
   }
 }
 
-function undoManualExecution() {
-  if (!state.manualUndoSnapshot || !state.viewer || state.busy) return;
+function restoreManualSnapshot() {
+  if (!state.manualUndoSnapshot || !state.viewer) return;
   state.viewer.restoreSceneState(state.manualUndoSnapshot.scene);
   state.viewer.disposeSceneSnapshot(state.manualUndoSnapshot.scene);
   state.rounds = state.manualUndoSnapshot.rounds;
@@ -214,6 +237,11 @@ function undoManualExecution() {
   refreshAuditUI();
   renderFilmstrip(state.viewer.captureMultiAngles());
   renderRoundsHistory();
+}
+
+function undoManualExecution() {
+  if (!state.manualUndoSnapshot || !state.viewer || state.busy) return;
+  restoreManualSnapshot();
   $('manualAuditReport').textContent = 'تمت استعادة الحالة السابقة. أعد تشغيل الفحص لتحديث التقرير.';
   setStatus('تم التراجع عن آخر تنفيذ', 'ok');
   toast('تمت استعادة حالة المجسم السابقة.', 'ok');
@@ -493,6 +521,7 @@ function renderAnalysisCard() {
 function loadPreset(presetKey) {
   const preset = PRESET_MODELS[presetKey];
   if (!preset || !state.viewer) return;
+  showMobileViewport();
   discardManualUndo();
   state.viewer.clearImported();
   state.viewer.clearProcedural();
@@ -1071,6 +1100,9 @@ async function init() {
   try {
     await state.skillsManager.init();
     renderSkillsList();
+    const compactScreen = window.matchMedia('(max-width: 780px)').matches;
+    const initialMobileView = compactScreen ? 'viewport' : 'input';
+    document.body.dataset.mobileView = initialMobileView;
     const canvas = $('viewerCanvas');
     const container = $('viewportBox');
     state.viewer = new SculptViewer3D(canvas, container);
@@ -1078,10 +1110,8 @@ async function init() {
     state.viewer.setLightingMode(state.settings.lightingMode);
     state.viewer.setRenderQuality(state.settings.renderQuality);
     bindEvents();
-    const compactScreen = window.matchMedia('(max-width: 780px)').matches;
-    document.body.dataset.mobileView = compactScreen ? 'viewport' : 'input';
     document.querySelectorAll('[data-mobile-view]').forEach((button) => {
-      button.classList.toggle('active', button.dataset.mobileView === (compactScreen ? 'viewport' : 'input'));
+      button.classList.toggle('active', button.dataset.mobileView === initialMobileView);
     });
     loadPreset('anime_hero');
     if (compactScreen) setTimeout(() => state.viewer?.handleResize(), 60);
