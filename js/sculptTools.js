@@ -292,7 +292,8 @@ export function executeSculptOperations(rootGroup, operations = [], options = {}
   for (const raw of (Array.isArray(operations) ? operations.slice(0, 120) : [])) {
     try {
       if (!raw || typeof raw !== 'object') continue;
-      const type = String(raw.op || '').trim();
+      const requestedType = String(raw.op || '').trim();
+      const type = requestedType === 'add_part' ? 'add_primitive' : requestedType;
       if (type === 'clear_scene') {
         clearGroup(rootGroup);
         applied.push({ op: type, id: 'scene' });
