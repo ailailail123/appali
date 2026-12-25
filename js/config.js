@@ -130,7 +130,7 @@ export const SCULPT_SYSTEM_CONTRACT = `
 - الدورانات (rotation) بالدرجات [rx, ry, rz].
 - الألوان بصيغة Hex مثل "#f6d5c0".
 
-العمليات المدعومة في operations (الحد الأقصى 65 عملية بالجولة الواحدة):
+العمليات المدعومة في operations (الحد الأقصى 120 عملية بالجولة الواحدة):
 1. { "op": "clear_scene" }
 2. { "op": "add_primitive", "id": "name", "parent": "optional_group", "shape": "box|rounded_box|sphere|ellipsoid|cylinder|cone|torus|capsule|pyramid|gable_roof|arch", "pos": [x,y,z], "rot": [rx,ry,rz], "scale": [sx,sy,sz], "color": "#hex", "material": "anime_toon|anime_skin|anime_hair|matte|wood|stone|metal|glass|emissive", "params": { "radiusTop":0.2, "radiusBottom":0.25, "height":1, "radius":0.3, "tube":0.06, "width":1, "depth":1, "bevel":0.05, "archWidth":0.8, "archHeight":1.3, "roofWidth":2.4, "roofHeight":0.9, "roofDepth":2.2, "thickness":0.2 } }
 3. { "op": "add_curve_tube", "id": "hair_bang_1", "points": [[x,y,z],...], "radiusStart": 0.08, "radiusEnd": 0.008, "flatRatio": 0.45, "segments": 14, "radialSegments": 8, "color": "#hex", "material": "anime_hair" }

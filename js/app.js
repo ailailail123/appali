@@ -2,6 +2,7 @@
  * المنسّق الرئيسي للموقع (State Machine + UI Events + Iterative Sculpting Loop).
  */
 import { CATEGORY_LABELS, escapeHtml, STORAGE_KEYS } from './config.js';
+import { executeSculptOperationsStepByStep } from './sculptTools.js';
 import { loadSettings, saveSettings, clearApiKeys, hasGeminiKey } from './settings.js';
 import { SkillsManager } from './skillsManager.js';
 import { SculptViewer3D } from './viewer3d.js';
@@ -131,14 +132,17 @@ function renderRoundsHistory() {
     el.innerHTML = '<div class="empty-inline">لا توجد جولات مسجّلة بعد.</div>';
     return;
   }
-  el.innerHTML = state.rounds.map((r, idx) => {
+  const qualityTrail = state.rounds.map((round) => round.score).join(' ← ');
+  el.innerHTML = `<div class="empty-inline">تطور الجودة: ${escapeHtml(qualityTrail)}/100</div>` + state.rounds.map((r, idx) => {
     const active = idx === state.activeRoundIndex ? 'active' : '';
+    const changedParts = (r.changedParts || []).slice(0, 8).join('، ');
     return `<div class="round-card ${active}">
         <div class="round-head">
           <strong>جولة ${r.round}</strong>
-          <span class="score-chip">${r.score}/100</span>
+          <span class="score-chip">${r.beforeScore !== undefined ? `${r.beforeScore} ← ` : ''}${r.score}/100</span>
         </div>
         <p>${escapeHtml(r.critique || '')}</p>
+        ${changedParts ? `<small class="helper-text">الأجزاء المعدّلة/المضافة: ${escapeHtml(changedParts)}</small>` : ''}
         <button class="btn btn-sm btn-ghost" data-restore-round="${idx}">استعادة هذه الجولة</button>
       </div>`;
   }).join('');
@@ -351,6 +355,12 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
       const skillsText = state.skillsManager.buildSkillsInstruction(skills);
       const preCaptures = isRefinement ? state.viewer.captureMultiAngles(512) : [];
       const preAudit = isRefinement ? auditScene(state.viewer.getAuditRoot()) : null;
+      const beforeScore = preAudit?.score ?? state.currentAudit?.score ?? 0;
+      if (isRefinement) {
+        setProgress(pctBase + 4, `Gemini يراجع الجولة ${roundNum}: الجودة ${beforeScore}/100، ويفحص الأجزاء الناقصة والتناظر والتداخل والألوان والنسب...`);
+      } else {
+        setProgress(pctBase + 4, `Gemini يخطط لبناء الجولة ${roundNum} بتفاصيل مطابقة للمرجع...`);
+      }
       const aiRes = await runSculptRound({
         apiKey: state.settings.geminiApiKey,
         model: state.settings.geminiModel,
@@ -366,24 +376,53 @@ async function runSculptSession({ onlySingleRefine = false } = {}) {
         signal: state.abortController.signal
       });
 
-      const execRes = state.viewer.applyOperations(aiRes.operations);
+      let execRes;
+      if ($('toggleStepBuild').checked) {
+        execRes = await executeSculptOperationsStepByStep(
+          state.viewer.modelRoot,
+          aiRes.operations,
+          {
+            shadingMode: state.viewer.shadingMode,
+            showOutlines: state.viewer.showOutlines,
+            signal: state.abortController.signal,
+            stepDelayMs: 110,
+            onStep: ({ index, total, operation }) => {
+              const partName = operation?.id || operation?.targetId || operation?.op || 'جزء';
+              const operationType = operation?.op || 'تعديل';
+              const stepProgress = pctBase + 8 + (total ? (index / total) * Math.max(12, 68 / maxRounds) : 0);
+              setStatus(`جولة ${roundNum}: ${partName}`, 'busy');
+              setProgress(stepProgress, `بناء خطوة ${index}/${total}: ${partName} (${operationType}) — فحص هندسي مباشر`);
+              refreshAuditUI();
+            }
+          }
+        );
+      } else {
+        execRes = state.viewer.applyOperations(aiRes.operations);
+      }
       state.viewer.frameModel();
       const postCaptures = state.viewer.captureMultiAngles(512);
       renderFilmstrip(postCaptures);
       refreshAuditUI();
+      const changedParts = (execRes.applied || []).map((item) => item.id).filter(Boolean);
       state.rounds.push({
         round: roundNum,
         critique: aiRes.critique,
         operations: aiRes.operations,
         score: state.currentAudit?.score ?? 0,
+        beforeScore,
+        changedParts,
+        report: state.currentAudit,
         captures: postCaptures,
         timestamp: Date.now()
       });
       state.activeRoundIndex = state.rounds.length - 1;
       renderRoundsHistory();
       if (execRes.errors.length > 0) console.warn('Sculpt op notes:', execRes.errors);
+      setProgress(pctBase + Math.max(20, 78 / maxRounds), `انتهت الجولة ${roundNum}: الجودة ${beforeScore} ← ${state.currentAudit.score}/100. ${changedParts.length} جزءاً عُدّل أو أضيف.`);
+      const hasCriticalIssues = state.currentAudit.issues.some((issue) => issue.severity === 'critical');
+      aiRes.done = Boolean(aiRes.done && state.currentAudit.score >= 92 && !hasCriticalIssues);
       if (aiRes.done && isRefinement) {
-        toast(`أوقف Gemini التحسين مبكراً: وصل المجسم لجودة مرضية (جولة ${roundNum}).`, 'ok');
+        toast(`أوقف Gemini التحسين بعد اجتياز الفحص (الجودة ${state.currentAudit.score}/100، بلا مشاكل حرجة).`, 'ok');
         break;
       }
     }
@@ -452,6 +491,8 @@ function saveLastBlueprintQuietly() {
         critique: r.critique,
         operations: r.operations,
         score: r.score,
+        beforeScore: r.beforeScore,
+        report: r.report,
         timestamp: r.timestamp
       }))
     };
@@ -474,7 +515,9 @@ function exportBlueprintJson() {
       round: r.round,
       critique: r.critique,
       operations: r.operations,
-      score: r.score
+      score: r.score,
+      beforeScore: r.beforeScore,
+      report: r.report
     }))
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });

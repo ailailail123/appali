@@ -137,10 +137,53 @@ export function auditScene(rootGroup) {
     });
   }
 
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const a = parts[i];
+      const b = parts[j];
+      const intersection = a.box.clone().intersect(b.box);
+      if (intersection.isEmpty()) continue;
+      const overlapSize = new THREE.Vector3();
+      intersection.getSize(overlapSize);
+      const overlapVolume = overlapSize.x * overlapSize.y * overlapSize.z;
+      const volume = (box) => {
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        return size.x * size.y * size.z;
+      };
+      const aVolume = volume(a.box);
+      const bVolume = volume(b.box);
+      if (aVolume <= 1e-8 || bVolume <= 1e-8) continue;
+      const overlapRatio = Math.min(overlapVolume / aVolume, overlapVolume / bVolume);
+      if (overlapRatio < 0.72) continue;
+      score -= 4;
+      issues.push({
+        severity: 'warning',
+        code: 'PART_OVERLAP',
+        parts: [a.id, b.id],
+        message: `تداخل أو غوص واضح بين "${a.id}" و"${b.id}" (تداخل يقارب ${Math.round(overlapRatio * 100)}% من حجم كل جزء).`
+      });
+    }
+  }
+
+  if (parts.length < 25) {
+    score -= 8;
+    issues.push({
+      severity: 'warning',
+      code: 'LOW_DETAIL',
+      message: `مستوى التفاصيل منخفض: يحتوي المجسم على ${parts.length} جزءاً فقط (الموصى به 25 جزءاً على الأقل للمجسم الرئيسي).`
+    });
+  }
+
   const byId = new Map(parts.map((p) => [p.id, p]));
+  const checkedPairs = new Set();
   for (const p of parts) {
-    if (p.id.endsWith('_L')) {
-      const twinId = p.id.slice(0, -2) + '_R';
+    if (p.id.endsWith('_L') || p.id.endsWith('_R')) {
+      const suffix = p.id.endsWith('_L') ? '_L' : '_R';
+      const twinId = p.id.slice(0, -2) + (suffix === '_L' ? '_R' : '_L');
+      const pairKey = [p.id, twinId].sort().join('|');
+      if (checkedPairs.has(pairKey)) continue;
+      checkedPairs.add(pairKey);
       const twin = byId.get(twinId);
       if (!twin) {
         score -= 5;
@@ -153,7 +196,7 @@ export function auditScene(rootGroup) {
       } else {
         const yDiff = Math.abs(p.center.y - twin.center.y);
         const xMirrorDiff = Math.abs(p.center.x + twin.center.x);
-        if (yDiff > 0.08 || xMirrorDiff > 0.12) {
+        if (yDiff > 0.015 || xMirrorDiff > 0.015) {
           score -= 4;
           issues.push({
             severity: 'warning',
@@ -216,9 +259,21 @@ export function auditScene(rootGroup) {
   if (issues.length === 0) {
     summaryLines.push('لا توجد عيوب هندسية واضحة. ركّز على مطابقة التفاصيل والألوان للصورة الأصلية.');
   } else {
-    summaryLines.push('المشاكل المرصودة حسب الأولوية:');
-    for (const iss of issues.slice(0, 8)) {
-      summaryLines.push(`- [${iss.severity}] ${iss.message}`);
+    summaryLines.push('أهم المشاكل المرصودة حسب الأولوية مع إصلاح هندسي مقترح:');
+    for (const iss of issues.slice(0, 10)) {
+      const fixes = {
+        SCENE_FLOATING: 'حرّك المجسم رأسياً حتى يصبح أدنى سطح عند Y = 0.',
+        SCENE_SUNKEN: 'ارفع الأجزاء السفلية حتى تلامس الأرض دون اختراقها.',
+        FLOATING_PARTS: 'حرّك هذه الأجزاء لتتصل هندسياً بالجزء الأم أو ببقية المجسم.',
+        MISSING_MIRROR: 'أنشئ النظير عبر mirror_part مع محاذاة دقيقة حول X = 0.',
+        ASYMMETRIC_PAIR: 'طابق ارتفاع الجزأين واجعل موضعي X متعاكسين حول محور التناظر.',
+        PART_OVERLAP: 'افصل الجزأين أو قلّصهما حتى يلامس أحدهما الآخر دون تداخل عميق.',
+        LOW_DETAIL: 'أضف أجزاء منفصلة للملامح والملابس والإكسسوارات والتفاصيل الدقيقة.',
+        TINY_PART: 'كبّر الجزء قليلاً أو ادمجه بتفصيل مجاور ليظل ظاهراً.',
+        HUGE_PART: 'قلّص الجزء وأعد ضبط نسبه بالنسبة إلى بقية المجسم.',
+        HIGH_POLY: 'بسّط الهندسة عالية الكثافة مع الحفاظ على silhouette والتفاصيل الظاهرة.'
+      };
+      summaryLines.push(`- [${iss.severity}] ${iss.message} | الإصلاح المقترح: ${fixes[iss.code] || 'عدّل موضع الجزء وحجمه ليتوافق مع بقية المجسم والمرجع.'}`);
     }
   }
 
