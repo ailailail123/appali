@@ -1,7 +1,7 @@
 {
   "name": "استوديو نحت 3D بالذكاء الاصطناعي",
   "short_name": "نحت 3D",
-  "description": "موقع عربي لصناعة مجسمات 3D من صور الأنمي والبيوت باستخدام Gemini وThree.js وحلقة الفحص البصري من 4 زوايا.",
+  "description": "استوديو عربي للنحت اليدوي ثلاثي الأبعاد عبر أوامر JSON، مع فحص هندسي ولقطات متعددة الزوايا.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0b0f19",

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0f1420" />
-  <title>استوديو نحت 3D — Gemini + Three.js</title>
+  <title>استوديو النحت اليدوي 3D — Three.js</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -25,8 +25,8 @@
     <div class="brand">
       <div class="brand-logo" aria-hidden="true">3D</div>
       <div>
-        <h1>استوديو نحت 3D بالذكاء الاصطناعي</h1>
-        <span class="brand-sub">Gemini + مهارات النحت + حلقة فحص من 4 زوايا</span>
+        <h1>استوديو النحت اليدوي 3D</h1>
+        <span class="brand-sub">نحت مباشر بأوامر JSON — بلا مفاتيح API</span>
       </div>
     </div>
     <div class="topbar-actions">
@@ -34,7 +34,7 @@
         <span class="status-dot"></span><span id="statusText">جاهز</span>
       </div>
       <button class="btn btn-primary" id="btnExportGlb" title="تصدير المجسم بصيغة GLB">تصدير GLB</button>
-      <button class="btn btn-ghost" id="btnOpenSettings" aria-label="الإعدادات ومفاتيح API">الإعدادات والمفاتيح</button>
+      <button class="btn btn-ghost" id="btnOpenSettings" aria-label="إعدادات النحت والعرض">إعدادات العرض</button>
     </div>
   </header>
 
@@ -45,36 +45,46 @@
 
   <main class="studio-layout">
     <aside class="panel panel-input" id="panelInput">
-      <section class="card">
-        <h2>1. الصورة المرجعية والوصف</h2>
-        <label class="dropzone" id="uploadDropZone" for="imageUpload">
-          <input type="file" id="imageUpload" accept="image/*" hidden />
-          <div id="dropPlaceholder" class="drop-placeholder">
-            <span class="drop-icon">📷</span>
-            <strong>اضغط لاختيار صورة أو اسحبها هنا</strong>
-            <small>شخصية أنمي (A-Pose يفضل) • بيت • سلاح • غرض</small>
+      <section class="card manual-sculpt-card">
+        <h2>النحت اليدوي الذكي — أوامر JSON</h2>
+        <p class="helper-text">الصق عمليات النحت هنا، أو مصفوفة مباشرة أو كائناً يحتوي على <code>operations</code>. لا حاجة لمفتاح API.</p>
+        <label class="field-label" for="manualJsonInput">أوامر النحت</label>
+        <textarea id="manualJsonInput" class="manual-json-input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" placeholder='[
+  { "op": "add_primitive", "id": "body", "shape": "ellipsoid", "pos": [0, 1, 0], "scale": [0.5, 0.8, 0.35], "color": "#60a5fa" }
+]'></textarea>
+        <div class="grid-2 manual-options">
+          <div>
+            <label class="field-label" for="manualBuildMode">وضع التنفيذ</label>
+            <select id="manualBuildMode">
+              <option value="replace">بناء مجسم جديد (مسح السابق)</option>
+              <option value="merge">تعديل / إضافة طبقات (دمج)</option>
+            </select>
           </div>
-          <div id="previewWrap" class="preview-wrap" hidden>
-            <img id="previewImg" alt="معاينة الصورة المرجعية" />
-            <button type="button" class="btn-chip-close" id="btnClearImage" aria-label="إزالة الصورة">✕</button>
+          <div>
+            <label class="field-label" for="manualBuildSpeed">دقة / سرعة البناء</label>
+            <select id="manualBuildSpeed">
+              <option value="fast">سريع</option>
+              <option value="medium" selected>متوسط</option>
+              <option value="detailed">بطيء ومفصل</option>
+            </select>
           </div>
-        </label>
-        <label class="field-label" for="promptInput">وصف إضافي أو تعديلات مطلوبة</label>
-        <textarea id="promptInput" rows="3" placeholder="مثال: شخصية أنمي بشعر أحمر طويل وزي مدرسي أسود..."></textarea>
+        </div>
+        <label class="switch-row mt-sm"><input type="checkbox" id="manualProgressiveBuild" checked /><span>البناء المباشر خطوة بخطوة</span></label>
+        <div class="action-grid manual-actions">
+          <button class="btn btn-accent" id="btnExecuteManual">تنفيذ الأوامر (نحت مباشر)</button>
+          <button class="btn btn-secondary" id="btnUndoManual" disabled>تراجع عن آخر تنفيذ</button>
+          <button class="btn btn-ghost" id="btnClearManual">مسح المربع</button>
+          <button class="btn btn-ghost" id="btnPasteManual">لصق من الحافظة</button>
+        </div>
         <div class="action-grid">
-          <button class="btn btn-secondary" id="btnAnalyze">تحليل الصورة</button>
-          <button class="btn btn-accent" id="btnSculptLoop">ابدأ النحت (حلقات Gemini)</button>
+          <button class="btn btn-ghost" id="btnShareViews">تنزيل / مشاركة لقطة 2×2</button>
+          <button class="btn btn-ghost" id="btnAuditCopy">فحص هندسي ونسخ التقرير</button>
         </div>
-        <label class="switch-row mt-sm"><input type="checkbox" id="toggleStepBuild" checked /><span>عرض البناء خطوة بخطوة</span></label>
-        <div class="action-grid mt-sm">
-          <button class="btn btn-ghost" id="btnRefineOnce">جولة تحسين إضافية</button>
-          <button class="btn btn-ghost" id="btnExternal3D" title="يتطلب إعداد رابط وسيط خارجي">تحويل خارجي (Image-to-3D)</button>
-        </div>
-        <button class="btn btn-danger w-full mt-sm" id="btnStop" hidden>إيقاف الجلسة الحالية</button>
+        <pre id="manualAuditReport" class="manual-audit-report" aria-live="polite">سيظهر تقرير الفحص الهندسي هنا.</pre>
+        <button class="btn btn-danger w-full mt-sm" id="btnStop" hidden>إيقاف التنفيذ الحالي</button>
       </section>
-      <section class="card" id="analysisResult" aria-live="polite" hidden></section>
       <section class="card">
-        <h2>نماذج تجربة فورية (بدون مفتاح)</h2>
+        <h2>نماذج تجربة فورية</h2>
         <div class="preset-list">
           <button class="btn btn-preset" data-preset="anime_hero">شخصية أنمي بالخصل</button>
           <button class="btn btn-preset" data-preset="anime_house">بيت ياباني + حديقة</button>
@@ -106,7 +116,7 @@
         <div class="viewport-hint">اسحب للتدوير • اصبعين للتقريب والتحريك</div>
       </div>
       <div class="filmstrip-card">
-        <div class="filmstrip-head"><h3>عين النحّات — لقطات الـ 4 زوايا المرسلة لـ Gemini</h3></div>
+        <div class="filmstrip-head"><h3>لقطات زوايا المجسم</h3></div>
         <div class="angle-filmstrip" id="angleFilmstrip"></div>
       </div>
     </section>
@@ -129,7 +139,7 @@
       <div class="tab-pane" data-tab-pane="skills">
         <div class="card compact">
           <div class="card-head-row"><h3>مكتبة مهارات النحت (.md)</h3><button class="btn btn-sm btn-primary" id="btnAddSkill">+ مهارة</button></div>
-          <p class="helper-text">الموقع يختار تلقائياً المهارات المفعّلة المناسبة ويرسلها لـ Gemini مع كل جولة.</p>
+          <p class="helper-text">مرجع محلي لقواعد النحت يمكن الرجوع إليه أثناء كتابة الأوامر.</p>
           <label class="btn btn-ghost file-btn w-full mt-sm">استيراد ملف مهارة .md<input type="file" id="skillFileInput" accept=".md,.txt" hidden /></label>
           <div id="skillsList" class="skills-list mt-sm"></div>
         </div>
@@ -137,7 +147,7 @@
       <div class="tab-pane" data-tab-pane="rounds">
         <div class="card compact">
           <h3>سجل جولات النحت (استعادة آمنة)</h3>
-          <p class="helper-text">يظهر تفكير النحّات وتقرير مطابقة الزوايا الأربع مع المرجع فوق ملاحظات كل جولة. اضغط «استعادة» للرجوع إلى جولة سابقة.</p>
+          <p class="helper-text">سجل الجولات المحفوظة واستعادة حالة سابقة عند توفرها.</p>
           <div id="roundsList" class="rounds-list"></div>
         </div>
       </div>
@@ -145,39 +155,29 @@
   </main>
 
   <nav class="mobile-nav" aria-label="التنقل السريع">
-    <button class="mnav-btn" data-mobile-view="input">التوليد</button>
-    <button class="mnav-btn active" data-mobile-view="viewport">المجسم 3D</button>
+    <button class="mnav-btn active" data-mobile-view="input">أوامر النحت</button>
+    <button class="mnav-btn" data-mobile-view="viewport">المجسم 3D</button>
     <button class="mnav-btn" data-mobile-view="inspector">الفحص والمهارات</button>
   </nav>
 
   <div class="modal-backdrop" id="settingsModal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-      <div class="modal-head"><h2 id="settingsTitle">إعدادات مفاتيح API والمحرك</h2><button class="btn-chip-close" data-close-modal="settingsModal">✕</button></div>
+      <div class="modal-head"><h2 id="settingsTitle">إعدادات النحت والعرض</h2><button class="btn-chip-close" data-close-modal="settingsModal">✕</button></div>
       <div class="modal-body">
-        <div class="security-note">مفتاحك يُحفظ <strong>داخل متصفحك فقط (localStorage)</strong> ولا يُرفع أبداً إلى GitHub أو أي سيرفر تابع لنا.</div>
-        <label class="field-label" for="setGeminiKey">مفتاح Gemini API (BYOK)</label>
-        <div class="input-with-btn"><input type="password" id="setGeminiKey" placeholder="AIza..." autocomplete="off" /><button class="btn btn-sm btn-ghost" id="btnToggleKeyVis" type="button">إظهار</button></div>
-        <label class="field-label" for="setGeminiModel">موديل Gemini</label>
-        <div class="input-with-btn"><select id="setGeminiModel"><option value="gemini-2.5-flash">gemini-2.5-flash</option><option value="gemini-2.5-pro">gemini-2.5-pro</option><option value="gemini-2.0-flash">gemini-2.0-flash</option></select><button class="btn btn-sm btn-secondary" id="btnFetchModels" type="button">جلب المتاح</button></div>
-        <small id="modelFetchInfo" class="helper-text"></small>
-        <div class="grid-2 mt-sm">
-          <div><label class="field-label" for="setCommandMode">طريقة أوامر النحت</label><select id="setCommandMode"><option value="json">JSON منظّم</option><option value="function_calling">Function Calling</option></select></div>
-          <div><label class="field-label" for="setMaxRounds">عدد جولات النحت</label><select id="setMaxRounds"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></div>
+        <div class="grid-2">
+          <div><label class="field-label" for="setBuildSpeed">سرعة البناء التدريجي</label><select id="setBuildSpeed"><option value="fast">سريع</option><option value="medium">متوسط</option><option value="detailed">بطيء ومفصل</option></select></div>
+          <div class="checkbox-align"><label class="switch-row"><input type="checkbox" id="setProgressiveBuild" checked /><span>تفعيل البناء التدريجي</span></label></div>
         </div>
         <div class="grid-2 mt-sm">
           <div><label class="field-label" for="setShading">التظليل الافتراضي</label><select id="setShading"><option value="anime">أنمي (Cel-Shading)</option><option value="standard">قياسي (PBR)</option></select></div>
           <div class="checkbox-align"><label class="switch-row"><input type="checkbox" id="setOutline" checked /><span>حدود حبر الأنمي (Outline)</span></label></div>
         </div>
-        <hr class="sep" />
-        <h3>ربط محرك Image-to-3D خارجي (اختياري)</h3>
-        <label class="field-label" for="set3DProvider">نوع الموصّل</label>
-        <select id="set3DProvider"><option value="custom_proxy">وسيط مخصص (Custom Proxy / Worker)</option><option value="hf_gradio">Hugging Face Endpoint / Proxy</option><option value="meshy">Meshy</option><option value="tripo">Tripo</option></select>
-        <label class="field-label" for="set3DUrl">رابط نقطة التحويل (URL)</label><input type="url" id="set3DUrl" placeholder="https://your-worker.workers.dev/generate" />
-        <label class="field-label" for="set3DKey">مفتاح الخدمة الخارجية (اختياري)</label><input type="password" id="set3DKey" placeholder="Bearer token..." autocomplete="off" />
+        <div class="grid-2 mt-sm">
+          <div><label class="field-label" for="setLighting">وضع الإضاءة</label><select id="setLighting"><option value="studio">استوديو</option><option value="soft">ناعم</option></select></div>
+          <div><label class="field-label" for="setRenderQuality">جودة العرض</label><select id="setRenderQuality"><option value="balanced">متوازنة</option><option value="high">عالية</option></select></div>
+        </div>
       </div>
       <div class="modal-foot">
-        <button class="btn btn-danger" id="btnClearKeys" type="button">مسح المفاتيح</button>
-        <button class="btn btn-ghost" id="btnTestKey" type="button">اختبار Gemini</button>
         <button class="btn btn-primary" id="btnSaveSettings" type="button">حفظ الإعدادات</button>
       </div>
     </div>

@@ -7,6 +7,30 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { executeSculptOperations, clearGroup, updateSceneShading } from './sculptTools.js';
 
+function cloneSnapshotMaterial(material) {
+  const clone = material.clone();
+  if (material.map) clone.map = material.map.clone();
+  return clone;
+}
+
+function cloneGroupForSnapshot(source) {
+  const snapshot = new THREE.Group();
+  for (const child of source.children) {
+    const clone = child.clone(true);
+    clone.traverse((object) => {
+      if (!object.isMesh) return;
+      if (object.geometry) object.geometry = object.geometry.clone();
+      if (object.material) {
+        object.material = Array.isArray(object.material)
+          ? object.material.map(cloneSnapshotMaterial)
+          : cloneSnapshotMaterial(object.material);
+      }
+    });
+    snapshot.add(clone);
+  }
+  return snapshot;
+}
+
 export class SculptViewer3D {
   constructor(canvas, container) {
     this.canvas = canvas;
@@ -125,6 +149,66 @@ export class SculptViewer3D {
     this.showOutlines = Boolean(showOutlines);
     updateSceneShading(this.modelRoot, this.shadingMode, this.showOutlines);
     updateSceneShading(this.importedRoot, this.shadingMode, false);
+  }
+
+  setLightingMode(mode) {
+    const soft = mode === 'soft';
+    this.hemiLight.intensity = soft ? 1.45 : 1.15;
+    this.keyLight.intensity = soft ? 1.45 : 2;
+    this.rimLight.intensity = soft ? 0.3 : 0.9;
+    this.fillLight.intensity = soft ? 0.75 : 0.45;
+    this.keyLight.castShadow = !soft;
+  }
+
+  setRenderQuality(quality) {
+    const maxPixelRatio = quality === 'high' ? 2 : 1.5;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
+    this.handleResize();
+  }
+
+  snapshotSceneState() {
+    return {
+      modelRoot: cloneGroupForSnapshot(this.modelRoot),
+      importedRoot: cloneGroupForSnapshot(this.importedRoot)
+    };
+  }
+
+  restoreSceneState(snapshot) {
+    if (!snapshot) return;
+    clearGroup(this.modelRoot);
+    clearGroup(this.importedRoot);
+    for (const child of [...snapshot.modelRoot.children]) {
+      const restored = child.clone(true);
+      restored.traverse((object) => {
+        if (!object.isMesh) return;
+        if (object.geometry) object.geometry = object.geometry.clone();
+        if (object.material) {
+          object.material = Array.isArray(object.material)
+            ? object.material.map(cloneSnapshotMaterial)
+            : cloneSnapshotMaterial(object.material);
+        }
+      });
+      this.modelRoot.add(restored);
+    }
+    for (const child of [...snapshot.importedRoot.children]) {
+      const restored = child.clone(true);
+      restored.traverse((object) => {
+        if (!object.isMesh) return;
+        if (object.geometry) object.geometry = object.geometry.clone();
+        if (object.material) {
+          object.material = Array.isArray(object.material)
+            ? object.material.map((material) => material.clone())
+            : object.material.clone();
+        }
+      });
+      this.importedRoot.add(restored);
+    }
+  }
+
+  disposeSceneSnapshot(snapshot) {
+    if (!snapshot) return;
+    clearGroup(snapshot.modelRoot);
+    clearGroup(snapshot.importedRoot);
   }
 
   setWireframe(enabled) {

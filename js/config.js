@@ -17,6 +17,10 @@ export const DEFAULT_SETTINGS = {
   maxRounds: 3,
   autoCelOutline: true,
   defaultShading: 'anime',
+  progressiveBuild: true,
+  buildSpeed: 'medium',
+  lightingMode: 'studio',
+  renderQuality: 'balanced',
   imageTo3DProvider: 'custom_proxy',
   imageTo3DApiUrl: '',
   imageTo3DApiKey: ''
